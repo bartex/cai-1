@@ -1,5 +1,5 @@
 import { cn } from "@/lib/utils";
-import { Eyebrow, Rich, Section, SectionHead } from "./primitives";
+import { Eyebrow, Reveal, Rich, Section, SectionHead } from "./primitives";
 
 type Model = {
   name: string;
@@ -12,8 +12,8 @@ type Model = {
   metrics: { value: string; label: string }[];
   text: string;
   bg: string;
-  border: string;
-  imageFirst: boolean;
+  tint: string;
+  specs: string[];
 };
 
 const MODELS: Model[] = [
@@ -33,8 +33,8 @@ const MODELS: Model[] = [
     ],
     text: "text-cypress",
     bg: "bg-cypress",
-    border: "border-cypress",
-    imageFirst: true,
+    tint: "bg-cypress/8 text-cypress",
+    specs: ["Dense", "Edge IPC or on-prem rack", "Native audio_tower", "Apache 2.0"],
   },
   {
     name: "CAI-1-26B-A4B",
@@ -52,26 +52,15 @@ const MODELS: Model[] = [
     ],
     text: "text-navy",
     bg: "bg-navy",
-    border: "border-navy",
-    imageFirst: false,
+    tint: "bg-navy/8 text-navy",
+    specs: ["128-expert MoE", "~4B active params per token", "Dense drawings", "Apache 2.0"],
   },
 ];
 
-function ModelRow({ model, first }: { model: Model; first: boolean }) {
+function ModelCard({ model }: { model: Model }) {
   return (
-    <article
-      className={cn(
-        "grid",
-        !first && "border-t border-ink",
-        model.imageFirst ? "lg:grid-cols-[55fr_45fr]" : "lg:grid-cols-[45fr_55fr]",
-      )}
-    >
-      <div
-        className={cn(
-          "relative min-h-[300px] overflow-hidden bg-cream lg:min-h-[520px]",
-          model.imageFirst ? "lg:border-r lg:border-ink" : "lg:order-2 lg:border-l lg:border-ink",
-        )}
-      >
+    <article className="group flex h-full flex-col overflow-hidden rounded-3xl bg-card shadow-soft ring-1 ring-hairline transition-all duration-500 hover:-translate-y-1 hover:shadow-lift motion-reduce:hover:translate-y-0">
+      <div className="relative m-3 aspect-[16/10] overflow-hidden rounded-2xl bg-cream">
         <img
           src={model.image}
           alt={model.alt}
@@ -79,44 +68,34 @@ function ModelRow({ model, first }: { model: Model; first: boolean }) {
           height={864}
           loading="lazy"
           decoding="async"
-          className="absolute inset-0 size-full object-cover"
+          className="size-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03] motion-reduce:group-hover:scale-100"
         />
-        <span
-          className={cn(
-            "absolute left-4 top-4 max-w-[calc(100%-2rem)] truncate px-2.5 py-1.5 font-mono text-[10.5px] tracking-[0.04em] text-primary-foreground",
-            model.bg,
-          )}
-        >
-          {model.name} · {model.repo}
+        <span className="absolute left-3 top-3 inline-flex max-w-[calc(100%-1.5rem)] items-center gap-2 rounded-full bg-card/80 px-3 py-1.5 font-mono text-[10.5px] tracking-[0.04em] text-ink ring-1 ring-hairline backdrop-blur-xl">
+          <span className={cn("size-1.5 shrink-0 rounded-full", model.bg)} aria-hidden="true" />
+          <span className="truncate">{model.repo}</span>
         </span>
       </div>
 
-      <div className="flex flex-col border-t border-ink bg-background lg:border-t-0">
-        <div className={cn("h-[3px]", model.bg)} aria-hidden="true" />
-        <div className="flex-1 px-6 py-9 lg:px-10 lg:py-12">
-          <Eyebrow className={model.text}>{model.kicker}</Eyebrow>
-          <h3 className="mt-4 text-[clamp(1.75rem,3vw,2.5rem)] font-bold leading-[1.05] tracking-[-0.03em] text-ink">
-            {model.title}
-          </h3>
-          <p className="mt-4 max-w-[34rem] text-[15px] leading-[1.65] text-ink-muted">
-            <Rich>{model.body}</Rich>
-          </p>
-          <a
-            href={`https://huggingface.co/${model.repo}`}
-            target="_blank"
-            rel="noreferrer"
-            className={cn(
-              "mt-6 inline-flex items-center gap-1.5 border-b pb-0.5 font-mono text-[12px] font-medium",
-              model.text,
-              model.border,
-            )}
-          >
-            huggingface.co/{model.repo} <span aria-hidden="true">↗</span>
-          </a>
-        </div>
-        <dl className="grid grid-cols-2 gap-px border-t border-rule bg-rule">
+      <div className="flex flex-1 flex-col px-6 pb-7 pt-5 lg:px-8">
+        <span className={cn("h-1 w-12 rounded-full", model.bg)} aria-hidden="true" />
+        <Eyebrow className={cn("mt-5", model.text)}>{model.kicker}</Eyebrow>
+        <p className="mt-3 font-mono text-[13px] font-medium text-ink">{model.name}</p>
+        <h3 className="mt-1 text-[clamp(1.6rem,2.6vw,2.25rem)] font-bold leading-[1.06] tracking-[-0.03em] text-ink">
+          {model.title}
+        </h3>
+        <p className="mt-4 text-[15px] leading-[1.65] text-ink-muted">
+          <Rich>{model.body}</Rich>
+        </p>
+        <ul className="mt-5 flex flex-wrap gap-2">
+          {model.specs.map((spec) => (
+            <li key={spec} className={cn("rounded-full px-3 py-1 font-mono text-[11px] font-medium", model.tint)}>
+              {spec}
+            </li>
+          ))}
+        </ul>
+        <dl className="mt-6 grid grid-cols-2 gap-2.5">
           {model.metrics.map((m) => (
-            <div key={m.label} className="flex flex-col-reverse bg-background px-6 py-5 lg:px-10">
+            <div key={m.label} className="flex flex-col-reverse rounded-xl bg-band px-4 py-4">
               <dt className="mt-1.5 font-mono text-[11px] text-ink-muted">{m.label}</dt>
               <dd className={cn("font-mono text-[26px] font-medium leading-none tracking-[-0.02em] tabular-nums", model.text)}>
                 {m.value}
@@ -124,6 +103,20 @@ function ModelRow({ model, first }: { model: Model; first: boolean }) {
             </div>
           ))}
         </dl>
+        <a
+          href={`https://huggingface.co/${model.repo}`}
+          target="_blank"
+          rel="noreferrer"
+          className={cn(
+            "group/link mt-6 inline-flex h-11 items-center justify-between gap-3 rounded-full px-5 font-mono text-[12px] font-medium ring-1 ring-hairline transition-all duration-300 hover:-translate-y-0.5 hover:shadow-soft motion-reduce:hover:translate-y-0",
+            model.text,
+          )}
+        >
+          <span className="min-w-0 truncate">huggingface.co/{model.repo}</span>
+          <span aria-hidden="true" className="transition-transform duration-300 group-hover/link:translate-x-0.5">
+            ↗
+          </span>
+        </a>
       </div>
     </article>
   );
@@ -131,11 +124,13 @@ function ModelRow({ model, first }: { model: Model; first: boolean }) {
 
 export function Models() {
   return (
-    <Section band>
+    <Section>
       <SectionHead eyebrow="02 · TWO MODELS" title="One for the edge, one for the table." />
-      <div className="border border-ink bg-background">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-2">
         {MODELS.map((m, i) => (
-          <ModelRow key={m.name} model={m} first={i === 0} />
+          <Reveal key={m.name} delay={i * 120} className="h-full">
+            <ModelCard model={m} />
+          </Reveal>
         ))}
       </div>
     </Section>

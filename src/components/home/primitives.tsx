@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 /** Renders `backtick` spans as mono code so tags and numbers stay inline in copy. */
@@ -34,21 +34,67 @@ export function Eyebrow({ children, className }: { children: ReactNode; classNam
   );
 }
 
+/** Glides its children in (y 24 -> 0, fade) the first time they enter the viewport. */
+export function Reveal({
+  children,
+  delay = 0,
+  className,
+}: {
+  children: ReactNode;
+  delay?: number;
+  className?: string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [shown, setShown] = useState(false);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        setShown(true);
+        io.disconnect();
+      },
+      { rootMargin: "0px 0px -6% 0px", threshold: 0.06 },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
+  return (
+    <div
+      ref={ref}
+      data-shown={shown}
+      className={cn("reveal", className)}
+      style={{ "--reveal-delay": `${delay}ms` } as CSSProperties}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** Floating white card: soft hairline ring and layered diffused shadow. */
+export const SURFACE = "rounded-2xl bg-card shadow-soft ring-1 ring-hairline";
+
 export function Section({
   id,
-  band = false,
+  wash,
   children,
 }: {
   id?: string;
-  band?: boolean;
+  wash?: "cypress" | "navy";
   children: ReactNode;
 }) {
   return (
-    <section
-      {...(id ? { id } : {})}
-      className={cn("scroll-mt-[60px] border-t border-ink", band ? "bg-band" : "bg-background")}
-    >
-      <div className="mx-auto max-w-[1440px] px-6 py-20 lg:px-12 lg:py-28">{children}</div>
+    <section {...(id ? { id } : {})} className="relative scroll-mt-[60px]">
+      {wash ? (
+        <div
+          aria-hidden="true"
+          className={cn("pointer-events-none absolute inset-0", wash === "cypress" ? "wash-cypress" : "wash-navy")}
+        />
+      ) : null}
+      <div className="relative mx-auto max-w-[1440px] px-5 py-24 lg:px-12">{children}</div>
     </section>
   );
 }
@@ -63,15 +109,15 @@ export function SectionHead({
   note?: string;
 }) {
   return (
-    <div className="mb-10 grid items-end gap-6 lg:mb-14 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] lg:gap-12">
+    <Reveal className="mb-10 grid items-end gap-6 lg:mb-14 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] lg:gap-12">
       <div className="min-w-0">
         <Eyebrow>{eyebrow}</Eyebrow>
-        <h2 className="mt-4 max-w-4xl text-[clamp(2rem,4.2vw,3.5rem)] font-bold leading-[1.02] tracking-[-0.03em] text-ink">
+        <h2 className="mt-4 max-w-4xl text-[clamp(2rem,4vw,3.25rem)] font-bold leading-[1.04] tracking-[-0.035em] text-ink">
           {title}
         </h2>
       </div>
       {note ? <p className="text-sm leading-relaxed text-ink-muted lg:pb-1.5">{note}</p> : null}
-    </div>
+    </Reveal>
   );
 }
 

@@ -1,4 +1,5 @@
-import { Eyebrow, Rich, Section, SectionHead } from "./primitives";
+import { cn } from "@/lib/utils";
+import { Eyebrow, Reveal, Rich, Section, SectionHead, SURFACE } from "./primitives";
 
 const STAGES = [
   {
@@ -25,53 +26,55 @@ export function Method() {
   return (
     <Section id="method">
       <SectionHead eyebrow="05 · METHOD & ABLATIONS" title="Three stages, one honest bug hunt." />
-      <ol className="grid border border-ink lg:grid-cols-3">
+      <ol className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-3">
         {STAGES.map((s, i) => (
-          <li
-            key={s.step}
-            className={
-              i === 0
-                ? "flex flex-col"
-                : "flex flex-col border-t border-ink lg:border-l lg:border-t-0"
-            }
-          >
-            <div className="flex items-baseline gap-3 border-b border-rule bg-band px-6 py-4 lg:px-8">
-              <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-cypress">
-                {s.step}
-              </span>
-            </div>
-            <div className="flex-1 px-6 py-7 lg:px-8">
-              <h3 className="text-[20px] font-bold leading-tight tracking-[-0.02em] text-ink">{s.name}</h3>
-              <p className="mt-3 text-[14px] leading-[1.7] text-ink-muted">
-                <Rich>{s.body}</Rich>
-              </p>
-            </div>
-            <div className="flex items-baseline justify-between gap-4 border-t border-rule px-6 py-4 lg:px-8">
-              <span className="font-mono text-[11px] text-ink-muted">{s.result[0]}</span>
-              <span className="font-mono text-[15px] font-medium tabular-nums text-ink">{s.result[1]}</span>
-            </div>
+          <li key={s.step} className="flex">
+            <Reveal delay={i * 110} className="flex flex-1">
+              <div
+                className={cn(
+                  SURFACE,
+                  "flex flex-1 flex-col overflow-hidden transition-all duration-500 hover:-translate-y-1 hover:shadow-lift motion-reduce:hover:translate-y-0",
+                )}
+              >
+                <div className="flex-1 px-6 pb-7 pt-6 lg:px-8">
+                  <span className="inline-flex rounded-full bg-cypress/8 px-3 py-1 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-cypress">
+                    {s.step}
+                  </span>
+                  <h3 className="mt-5 text-[20px] font-bold leading-tight tracking-[-0.02em] text-ink">{s.name}</h3>
+                  <p className="mt-3 text-[14px] leading-[1.7] text-ink-muted">
+                    <Rich>{s.body}</Rich>
+                  </p>
+                </div>
+                <div className="flex items-baseline justify-between gap-4 bg-band/70 px-6 py-4 lg:px-8">
+                  <span className="font-mono text-[11px] text-ink-muted">{s.result[0]}</span>
+                  <span className="font-mono text-[15px] font-medium tabular-nums text-ink">{s.result[1]}</span>
+                </div>
+              </div>
+            </Reveal>
           </li>
         ))}
       </ol>
 
-      <aside className="mt-6 grid border border-ink lg:grid-cols-[16rem_minmax(0,1fr)]">
-        <div className="border-b border-rule bg-band px-6 py-5 lg:border-b-0 lg:border-r lg:px-8">
-          <Eyebrow className="text-ink">Honest limitations</Eyebrow>
-        </div>
-        <div className="space-y-3 px-6 py-5 text-[14px] leading-[1.7] text-ink-muted lg:px-8">
-          <p>
-            <Rich>
-              {
-                "Dense `CAI-1-E4B` reaches `90.0%` on 4-5-step Gate 5 Alarm Flood RCA while 128-expert MoE `CAI-1-26B-A4B` stays at `30.0%` strict accuracy (`79.2%` root cause, `20.5%` valve F1); text-only RL on 26B also trades mild vision recall (`81.7% -> 72.4%` BBox F1)."
-              }
-            </Rich>
-          </p>
-          <p className="font-medium text-ink">
-            Read-only engineering co-pilots only - never wire directly to live PLC/SIS actuators without
-            human sign-off.
-          </p>
-        </div>
-      </aside>
+      <Reveal delay={120} className="mt-6">
+        <aside className={cn(SURFACE, "grid lg:grid-cols-[16rem_minmax(0,1fr)]")}>
+          <div className="px-6 pt-6 lg:px-8 lg:py-6">
+            <Eyebrow className="text-ink">Honest limitations</Eyebrow>
+          </div>
+          <div className="space-y-3 px-6 py-5 text-[14px] leading-[1.7] text-ink-muted lg:px-8 lg:py-6">
+            <p>
+              <Rich>
+                {
+                  "Dense `CAI-1-E4B` reaches `90.0%` on 4-5-step Gate 5 Alarm Flood RCA while 128-expert MoE `CAI-1-26B-A4B` stays at `30.0%` strict accuracy (`79.2%` root cause, `20.5%` valve F1); text-only RL on 26B also trades mild vision recall (`81.7% -> 72.4%` BBox F1)."
+                }
+              </Rich>
+            </p>
+            <p className="font-medium text-ink">
+              Read-only engineering co-pilots only - never wire directly to live PLC/SIS actuators without
+              human sign-off.
+            </p>
+          </div>
+        </aside>
+      </Reveal>
     </Section>
   );
 }

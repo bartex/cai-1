@@ -1,94 +1,157 @@
-import { cn } from "@/lib/utils";
-import { Section, SectionHead } from "./primitives";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Reveal, Section, SectionHead } from "./primitives";
 
-type Row = { label: string; value: string; pct: number; tone: "cypress" | "navy" | "muted" };
+const FIGURES = [
+  {
+    src: "/charts/cai1_gate2_progression.png",
+    label: "Figure 01",
+    title: "Gate 2 Plant-Graph Progression",
+    alt: "Line charts of Gate 2 task accuracy by stage: CAI-1-E4B rises from 30.4 to 84.4 and CAI-1-26B-A4B from 52.6 to 84.4",
+  },
+  {
+    src: "/charts/cai1_drawings_and_rca.png",
+    label: "Figure 02",
+    title: "Unseen Drawings & Alarm Flood RCA",
+    alt: "Chart of held-out OPEN100 drawing scores and Gate 5 alarm-flood root cause accuracy for both CAI-1 models",
+  },
+  {
+    src: "/charts/cai1_zero_shot_transfer.png",
+    label: "Figure 03",
+    title: "Zero-Shot Transfer (MMMU & Native Voice)",
+    alt: "Chart of zero-shot transfer results on MMMU-Engineering and native voice questions",
+  },
+  {
+    src: "/charts/cai1_judges_and_safety.png",
+    label: "Figure 04",
+    title: "Blind Pairwise Judges & Safety Retention",
+    alt: "Chart of blind pairwise judge verdicts and safety retention",
+  },
+] as const;
 
-const PLATES: { id: string; name: string; caption: string; rows: Row[] }[] = [
-  {
-    id: "PLATE 01",
-    name: "CAI1_GATE2_PROGRESSION",
-    caption: "Gate 2 plant-graph tasks, CAI-1-E4B, stage by stage.",
-    rows: [
-      { label: "Base gemma-4-E4B-it", value: "30.4%", pct: 30.4, tone: "muted" },
-      { label: "Stage 1 SFT", value: "68.9%", pct: 68.9, tone: "cypress" },
-      { label: "Stage 1.5 repaired", value: "83.7%", pct: 83.7, tone: "cypress" },
-      { label: "Stage 2 GRPO", value: "84.4%", pct: 84.4, tone: "cypress" },
-    ],
-  },
-  {
-    id: "PLATE 02",
-    name: "CAI1_DRAWINGS_AND_RCA",
-    caption: "Held-out OPEN100 drawings and Gate 5 alarm-flood root cause.",
-    rows: [
-      { label: "Tag F1 · E4B", value: "46.9%", pct: 46.9, tone: "cypress" },
-      { label: "Tag F1 · 26B-A4B", value: "64.5%", pct: 64.5, tone: "navy" },
-      { label: "BBox F1 · E4B", value: "62.2%", pct: 62.2, tone: "cypress" },
-      { label: "BBox F1 · 26B-A4B", value: "72.4%", pct: 72.4, tone: "navy" },
-      { label: "Gate 5 RCA · E4B", value: "90.0%", pct: 90, tone: "cypress" },
-      { label: "Gate 5 RCA · 26B-A4B", value: "30.0%", pct: 30, tone: "navy" },
-    ],
-  },
-  {
-    id: "PLATE 03",
-    name: "CAI1_ZERO_SHOT_TRANSFER",
-    caption: "Skills that never appeared in training.",
-    rows: [
-      { label: "MMMU-Engineering · 26B-A4B", value: "52.8%", pct: 52.8, tone: "navy" },
-      { label: "Gate 4 kept · 26B-A4B", value: "96.7%", pct: 96.7, tone: "navy" },
-      { label: "Spoken non-abs · E4B · 8.0x", value: "50.0%", pct: 50, tone: "cypress" },
-      { label: "Audio in training", value: "0%", pct: 0, tone: "muted" },
-    ],
-  },
-  {
-    id: "PLATE 04",
-    name: "CAI1_JUDGES_AND_SAFETY",
-    caption: "Blind pairwise judging and White Circle policy scoring.",
-    rows: [
-      { label: "Blind judge verdicts", value: "513", pct: 100, tone: "muted" },
-      { label: "Rollouts scored", value: "1,681", pct: 100, tone: "muted" },
-      { label: "Violations caught", value: "133", pct: (133 / 1681) * 100, tone: "cypress" },
-      { label: "False-confident answers", value: "0.0%", pct: 0, tone: "cypress" },
-    ],
-  },
-];
+function Lightbox({
+  index,
+  onClose,
+  onStep,
+}: {
+  index: number;
+  onClose: () => void;
+  onStep: (delta: number) => void;
+}) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const fig = FIGURES[index];
 
-const TONE = { cypress: "bg-cypress", navy: "bg-navy", muted: "bg-ink-muted" } as const;
+  useEffect(() => {
+    closeRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+      if (e.key === "ArrowRight") onStep(1);
+      if (e.key === "ArrowLeft") onStep(-1);
+    };
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [onClose, onStep]);
+
+  if (!fig) return null;
+  const control =
+    "inline-flex h-10 items-center justify-center rounded-full bg-card/90 px-4 font-mono text-[12px] text-ink ring-1 ring-hairline backdrop-blur-xl transition-all duration-300 hover:-translate-y-0.5 hover:bg-card motion-reduce:hover:translate-y-0";
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${fig.label} · ${fig.title}`}
+      className="fixed inset-0 z-[70] flex cursor-zoom-out flex-col items-center justify-center gap-4 bg-ink/80 p-3 backdrop-blur-md sm:p-8"
+      onClick={onClose}
+    >
+      <img
+        src={fig.src}
+        alt={fig.alt}
+        width={1500}
+        height={690}
+        onClick={(e) => e.stopPropagation()}
+        className="h-auto max-h-[80vh] w-auto max-w-full cursor-default rounded-2xl bg-cream shadow-lift"
+      />
+      <div
+        className="flex w-full max-w-[1500px] cursor-default flex-wrap items-center justify-between gap-3"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <p className="min-w-0 font-mono text-[12px] text-primary-foreground">
+          {fig.label} · {fig.title}
+        </p>
+        <div className="flex gap-2">
+          <button type="button" className={control} onClick={() => onStep(-1)} aria-label="Previous figure">
+            ←
+          </button>
+          <button type="button" className={control} onClick={() => onStep(1)} aria-label="Next figure">
+            →
+          </button>
+          <button ref={closeRef} type="button" className={control} onClick={onClose}>
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function Benchmarks() {
+  const [open, setOpen] = useState<number | null>(null);
+  const trigger = useRef<HTMLElement | null>(null);
+
+  const close = useCallback(() => {
+    setOpen(null);
+    trigger.current?.focus();
+  }, []);
+  const step = useCallback((delta: number) => {
+    setOpen((i) => (i === null ? i : (i + delta + FIGURES.length) % FIGURES.length));
+  }, []);
+
   return (
-    <Section id="benchmarks" band>
+    <Section id="benchmarks" wash="cypress">
       <SectionHead
         eyebrow="04 · BENCHMARKS"
         title="Held out, every one."
-        note="Every benchmark is held out: PID2Graph OPEN100 (CC BY-SA 4.0) and MMMU never entered training."
+        note="Every benchmark is held out: PID2Graph OPEN100 (CC BY-SA 4.0) and MMMU never entered training. Click a figure to inspect it full size."
       />
-      <div className="grid gap-px border border-ink bg-ink md:grid-cols-2">
-        {PLATES.map((plate) => (
-          <figure key={plate.id} className="flex flex-col bg-background">
-            <figcaption className="flex items-baseline justify-between gap-4 border-b border-rule px-6 py-4 lg:px-8">
-              <span className="min-w-0 truncate font-mono text-[11px] font-medium tracking-[0.12em] text-ink">
-                {plate.id} · {plate.name}
-              </span>
-            </figcaption>
-            <div className="flex-1 bg-cream px-6 py-7 lg:px-8">
-              <p className="text-[14px] text-ink-muted">{plate.caption}</p>
-              <ul className="mt-6 space-y-4">
-                {plate.rows.map((row) => (
-                  <li key={row.label}>
-                    <div className="flex items-baseline justify-between gap-4 font-mono text-[12px]">
-                      <span className="min-w-0 truncate text-ink-muted">{row.label}</span>
-                      <span className="text-[15px] font-medium tabular-nums text-ink">{row.value}</span>
-                    </div>
-                    <div className="mt-1.5 h-1.5 border border-rule bg-background">
-                      <div className={cn("h-full", TONE[row.tone])} style={{ width: `${row.pct}%` }} />
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </figure>
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 md:grid-cols-2">
+        {FIGURES.map((fig, i) => (
+          <Reveal key={fig.src} delay={(i % 2) * 120}>
+            <figure>
+              <button
+                type="button"
+                onClick={(e) => {
+                  trigger.current = e.currentTarget;
+                  setOpen(i);
+                }}
+                aria-label={`Zoom ${fig.label}: ${fig.title}`}
+                className="block w-full cursor-zoom-in rounded-2xl bg-cream p-3 shadow-soft ring-1 ring-hairline transition-all duration-500 hover:-translate-y-1 hover:shadow-lift focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cypress motion-reduce:hover:translate-y-0"
+              >
+                <img
+                  src={fig.src}
+                  alt={fig.alt}
+                  width={1500}
+                  height={690}
+                  loading="lazy"
+                  decoding="async"
+                  className="h-auto w-full rounded-xl"
+                />
+              </button>
+              <figcaption className="mt-3 flex items-baseline gap-2.5 px-1 text-[13.5px] text-ink">
+                <span className="shrink-0 font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-cypress">
+                  {fig.label}
+                </span>
+                <span className="min-w-0 font-medium">{fig.title}</span>
+              </figcaption>
+            </figure>
+          </Reveal>
         ))}
       </div>
+      {open !== null ? <Lightbox index={open} onClose={close} onStep={step} /> : null}
     </Section>
   );
 }

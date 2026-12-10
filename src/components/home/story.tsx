@@ -1,5 +1,6 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { Rich, Section, SectionHead } from "./primitives";
+import { cn } from "@/lib/utils";
+import { Eyebrow, Reveal, Rich, Section, SectionHead, SURFACE } from "./primitives";
 
 const CAPABILITIES = [
   {
@@ -24,24 +25,24 @@ const CAPABILITIES = [
   },
 ];
 
-// Detected boxes in the 640x640 pixel space of open100_pos_01_s7.jpg.
+// Real CAI-1-E4B detections for open100_pos_01_s7.jpg, scaled from the model's
+// 0-1000 extents to the 640x640 image. `at` is when the scan beam reaches the box.
 const BOXES = [
-  { tag: "TE-210207A", x: 451, y: 169, w: 55, h: 53, lx: 506, ly: 151, end: true },
-  { tag: "TE-210207B", x: 509, y: 169, w: 57, h: 53, lx: 509, ly: 225, end: false },
-  { tag: "PIT-211210", x: 542, y: 470, w: 53, h: 53, lx: 595, ly: 452, end: true },
-  { tag: "PIT-210208", x: 341, y: 502, w: 53, h: 53, lx: 341, ly: 484, end: false },
-  { tag: "ACW-PU-211A", x: 438, y: 531, w: 93, h: 90, lx: 438, ly: 624, end: false },
+  { tag: "TE-210207B", x: 513, y: 175, w: 47, h: 47, lx: 513, ly: 157, end: false, at: 1.5 },
+  { tag: "TE-210207A", x: 453, y: 175, w: 47, h: 47, lx: 500, ly: 225, end: true, at: 1.75 },
+  { tag: "PIT-211210", x: 542, y: 471, w: 48, h: 48, lx: 542, ly: 453, end: false, at: 3.85 },
+  { tag: "PIT-210208", x: 345, y: 503, w: 46, h: 46, lx: 345, ly: 485, end: false, at: 4.1 },
+  { tag: "ACW-PU-211A", x: 442, y: 538, w: 80, h: 80, lx: 442, ly: 621, end: false, at: 4.5 },
 ];
 
-const PIPES = ["M478 222 V253", "M538 222 V253", "M367 555 V573 H438", "M568 523 V548 H531"];
-const NODES = [
-  [478, 253],
-  [538, 253],
-  [438, 573],
-  [531, 548],
-] as const;
+// Connections the model returned: TE A -> TE B, PIT-210208 -> PIT-211210, ACW-PU-211A -> PIT-210208.
+const PIPES = [
+  { d: "M500 198 H513", at: 2.1 },
+  { d: "M391 526 H466 V495 H542", at: 4.7 },
+  { d: "M442 578 H368 V549", at: 5 },
+];
 
-const TOOLS = ["find_sheet_by_tag", "find_connected_valves", "get_node", "find_shortest_path"];
+const CHAIN = ["find_sheet_by_tag", "find_connected_valves", "get_node", "find_shortest_path", "Verified JSON"];
 
 function Curtain() {
   const [pos, setPos] = useState(38);
@@ -56,10 +57,10 @@ function Curtain() {
   };
 
   return (
-    <div className="flex h-full flex-col bg-cream">
+    <div className="flex h-full flex-col p-3">
       <div
         ref={frame}
-        className="relative mx-auto aspect-square w-full max-w-[720px] cursor-ew-resize touch-pan-y select-none overflow-hidden"
+        className="relative mx-auto aspect-square w-full max-w-[720px] cursor-ew-resize touch-pan-y select-none overflow-hidden rounded-2xl bg-paper ring-1 ring-hairline"
         onPointerDown={(e) => {
           dragging.current = true;
           e.currentTarget.setPointerCapture(e.pointerId);
@@ -82,64 +83,81 @@ function Curtain() {
           height={640}
           loading="lazy"
           draggable={false}
-          className="absolute inset-0 size-full mix-blend-multiply"
-        />
-        <svg
-          viewBox="0 0 640 640"
           className="absolute inset-0 size-full"
-          style={{ clipPath: `inset(0 0 0 ${pos}%)` }}
-          role="img"
-          aria-label="CAI-1-E4B detections: TE-210207B, TE-210207A, PIT-211210, PIT-210208, ACW-PU-211A"
-        >
-          <rect width="640" height="640" className="fill-cypress" opacity="0.045" />
-          {PIPES.map((d) => (
-            <path key={d} d={d} fill="none" strokeWidth="1.5" strokeDasharray="5 4" className="stroke-cypress" />
-          ))}
-          {NODES.map(([cx, cy]) => (
-            <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="3.5" className="fill-cypress" />
-          ))}
-          {BOXES.map((b) => {
-            const lw = b.tag.length * 6.4 + 12;
-            const rx = b.end ? b.lx - lw : b.lx;
-            return (
-              <g key={b.tag}>
-                <rect x={b.x} y={b.y} width={b.w} height={b.h} fill="none" strokeWidth="2" className="stroke-cypress" />
-                <rect x={rx} y={b.ly} width={lw} height="16" className="fill-cypress" />
-                <text
-                  x={rx + 6}
-                  y={b.ly + 11.5}
-                  fontSize="10.5"
-                  fontWeight="500"
-                  className="fill-primary-foreground font-mono"
-                >
-                  {b.tag}
-                </text>
+        />
+        <div className="absolute inset-0" style={{ clipPath: `inset(0 0 0 ${pos}%)` }}>
+          <div className="absolute inset-0 bg-cypress/[0.04]" aria-hidden="true" />
+          <svg
+            viewBox="0 0 640 640"
+            className="absolute inset-0 size-full"
+            role="img"
+            aria-label="CAI-1-E4B detections: TE-210207B, TE-210207A, PIT-211210, PIT-210208, ACW-PU-211A"
+          >
+            {PIPES.map((p) => (
+              <g key={p.d} className="lock-on" style={{ animationDelay: `${p.at}s` }}>
+                <path
+                  d={p.d}
+                  fill="none"
+                  strokeWidth="2"
+                  strokeDasharray="6 3"
+                  strokeLinecap="round"
+                  className="dash-flow stroke-navy"
+                />
               </g>
-            );
-          })}
-          <rect x="0" y="0" width="640" height="2" className="scan-line fill-cypress" />
-        </svg>
+            ))}
+            {BOXES.map((b) => {
+              const lw = b.tag.length * 6.4 + 12;
+              const rx = b.end ? b.lx - lw : b.lx;
+              return (
+                <g key={b.tag} className="lock-on" style={{ animationDelay: `${b.at}s` }}>
+                  <rect
+                    x={b.x}
+                    y={b.y}
+                    width={b.w}
+                    height={b.h}
+                    rx="4"
+                    strokeWidth="2"
+                    className="fill-cypress/10 stroke-cypress"
+                  />
+                  <rect x={rx} y={b.ly} width={lw} height="16" rx="3" className="fill-cypress" />
+                  <text
+                    x={rx + 6}
+                    y={b.ly + 11.5}
+                    fontSize="10.5"
+                    fontWeight="500"
+                    className="fill-primary-foreground font-mono"
+                  >
+                    {b.tag}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+          <div
+            aria-hidden="true"
+            className="scan-beam pointer-events-none absolute inset-x-0 h-20 -translate-y-full border-b-2 border-cypress bg-linear-to-b from-transparent to-cypress/20"
+          />
+        </div>
 
         <div
-          className="pointer-events-none absolute inset-y-0 w-px bg-ink"
+          className="pointer-events-none absolute inset-y-0 w-0.5 -translate-x-1/2 bg-card shadow-lift"
           style={{ left: `${pos}%` }}
           aria-hidden="true"
         >
-          <span className="absolute left-1/2 top-1/2 flex h-9 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center gap-[3px] border border-ink bg-background">
-            <span className="h-3.5 w-px bg-ink" />
-            <span className="h-3.5 w-px bg-ink" />
+          <span className="absolute left-1/2 top-1/2 flex size-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-card/80 text-[13px] text-ink shadow-lift ring-1 ring-hairline backdrop-blur-xl">
+            ‹ ›
           </span>
         </div>
 
-        <span className="pointer-events-none absolute left-3 top-3 border border-ink bg-background px-2 py-1 font-mono text-[10px] tracking-[0.04em] text-ink">
+        <span className="pointer-events-none absolute left-3 top-3 rounded-full bg-card/80 px-3 py-1.5 font-mono text-[10px] tracking-[0.04em] text-ink ring-1 ring-hairline backdrop-blur-xl">
           Base Gemma 4 · Gate 1 BBox F1 0.0%
         </span>
-        <span className="pointer-events-none absolute right-3 top-3 border border-cypress bg-cypress px-2 py-1 font-mono text-[10px] tracking-[0.04em] text-primary-foreground">
+        <span className="pointer-events-none absolute right-3 top-3 rounded-full bg-cypress px-3 py-1.5 font-mono text-[10px] tracking-[0.04em] text-primary-foreground shadow-soft">
           CAI-1-E4B
         </span>
       </div>
 
-      <label className="mt-auto flex items-center gap-4 border-t border-rule bg-background px-5 py-3.5 font-mono text-[11px] tracking-[0.08em] text-ink-muted">
+      <label className="mt-auto flex items-center gap-4 px-3 pb-1 pt-4 font-mono text-[11px] tracking-[0.08em] text-ink-muted">
         <span>Base</span>
         <input
           type="range"
@@ -150,75 +168,94 @@ function Curtain() {
           aria-label="Curtain position, Base to CAI-1"
           className="curtain-range min-w-0 flex-1"
         />
-        <span className="text-cypress">CAI-1</span>
+        <span className="font-medium text-cypress">CAI-1</span>
       </label>
     </div>
   );
 }
 
-function ToolSignalBar() {
+function ToolSignalPipeline() {
   return (
-    <div className="mt-6 grid grid-cols-2 gap-px border border-ink bg-rule lg:grid-cols-[repeat(4,minmax(0,1fr))_auto]">
-      {TOOLS.map((tool, i) => (
-        <div key={tool} className="relative flex items-center gap-3 bg-background px-5 py-4">
-          <span
-            className="signal-pulse size-2 shrink-0 bg-cypress"
-            style={{ animationDelay: `${i * 1.5}s` }}
+    <Reveal className="mt-6">
+      <div className={cn(SURFACE, "px-5 py-6 lg:px-8")}>
+        <Eyebrow>Tool-signal pipeline · read-only calls, then a checked answer</Eyebrow>
+        <div className="relative mt-5">
+          <div
             aria-hidden="true"
+            className="absolute bottom-0 left-4 top-0 w-px bg-rule lg:inset-x-0 lg:bottom-auto lg:top-1/2 lg:h-px lg:w-auto"
           />
-          <span className="font-mono text-[10px] text-ink-muted">0{i + 1}</span>
-          <span className="min-w-0 truncate font-mono text-[12.5px] font-medium text-ink">{tool}</span>
           <span
-            className="signal-pulse absolute inset-x-0 bottom-0 h-0.5 bg-cypress"
-            style={{ animationDelay: `${i * 1.5}s` }}
             aria-hidden="true"
+            className="track-pulse-y absolute left-4 h-10 w-1 -translate-x-1/2 rounded-full bg-linear-to-b from-transparent via-cypress to-transparent lg:hidden"
           />
+          <span
+            aria-hidden="true"
+            className="track-pulse-x absolute top-1/2 hidden h-1 w-16 -translate-y-1/2 rounded-full bg-linear-to-r from-transparent via-cypress to-transparent lg:block"
+          />
+          <ol className="relative grid gap-3 lg:flex lg:justify-between lg:gap-3">
+            {CHAIN.map((tool, i) => (
+              <li key={tool} className="flex min-w-0">
+                <span
+                  className="node-pill inline-flex min-w-0 items-center gap-2.5 rounded-full px-3.5 py-2.5"
+                  style={{ animationDelay: `${((i * 2 + 1) / 10) * 6}s` }}
+                >
+                  <span className="font-mono text-[10px] text-ink-muted">0{i + 1}</span>
+                  <span
+                    className={cn(
+                      "min-w-0 truncate font-mono text-[12.5px] font-medium",
+                      i === CHAIN.length - 1 ? "text-cypress" : "text-ink",
+                    )}
+                  >
+                    {tool}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ol>
         </div>
-      ))}
-      <div className="relative col-span-2 flex items-center gap-3 bg-band px-5 py-4 lg:col-span-1">
-        <span
-          className="signal-pulse size-2 shrink-0 rounded-full bg-cypress"
-          style={{ animationDelay: "6s" }}
-          aria-hidden="true"
-        />
-        <span className="font-mono text-[12.5px] font-semibold text-cypress">JSON verified</span>
-        <span
-          className="signal-pulse absolute inset-x-0 bottom-0 h-0.5 bg-cypress"
-          style={{ animationDelay: "6s" }}
-          aria-hidden="true"
-        />
       </div>
-    </div>
+    </Reveal>
   );
 }
 
 export function Story() {
   return (
-    <Section id="story">
+    <Section id="story" wash="cypress">
       <SectionHead
         eyebrow="01 · THE DRAWING"
         title="One drawing, read in front of you."
         note="A held-out OPEN100 sheet. Drag the curtain to compare Base Gemma 4 against CAI-1."
       />
-      <div className="grid border border-ink lg:grid-cols-[42fr_58fr]">
-        <ol className="flex flex-col divide-y divide-rule">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[42fr_58fr]">
+        <ol className="flex flex-col gap-3">
           {CAPABILITIES.map((c, i) => (
-            <li key={c.title} className="grid flex-1 grid-cols-[2.25rem_minmax(0,1fr)] content-center gap-x-3 px-6 py-6 lg:px-8">
-              <span className="pt-[3px] font-mono text-[12px] font-medium text-cypress">0{i + 1}</span>
-              <div>
-                <h3 className="text-[17px] font-bold tracking-[-0.01em] text-ink">{c.title}</h3>
-                <p className="mt-1.5 text-[14px] leading-[1.6] text-ink-muted">
-                  <Rich>{c.body}</Rich>
-                </p>
-              </div>
+            <li key={c.title} className="flex flex-1">
+              <Reveal delay={i * 70} className="flex flex-1">
+                <div
+                  className={cn(
+                    SURFACE,
+                    "grid flex-1 grid-cols-[2.25rem_minmax(0,1fr)] content-center gap-x-3 px-6 py-5 transition-shadow duration-500 hover:shadow-lift",
+                  )}
+                >
+                  <span className="pt-[3px] font-mono text-[12px] font-medium text-cypress">0{i + 1}</span>
+                  <div>
+                    <h3 className="text-[17px] font-bold tracking-[-0.01em] text-ink">{c.title}</h3>
+                    <p className="mt-1.5 text-[14px] leading-[1.6] text-ink-muted">
+                      <Rich>{c.body}</Rich>
+                    </p>
+                  </div>
+                </div>
+              </Reveal>
             </li>
           ))}
         </ol>
-        <div className="border-t border-ink lg:border-l lg:border-t-0">
-          <Curtain />
-        </div>
+        <Reveal delay={120}>
+          <div className={cn(SURFACE, "h-full rounded-3xl")}>
+            <Curtain />
+          </div>
+        </Reveal>
       </div>
-      <ToolSignalBar />
+      <ToolSignalPipeline />
     </Section>
   );
 }

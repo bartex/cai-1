@@ -1,33 +1,38 @@
 import { useState } from "react";
 import { StudioLink } from "@/components/site-header";
-import { Eyebrow, Rich, Section, SectionHead } from "./primitives";
+import { cn } from "@/lib/utils";
+import { Eyebrow, Reveal, Rich, Section, SectionHead, SURFACE } from "./primitives";
 
 export function StudioPortal() {
   return (
-    <section className="border-t border-ink bg-obsidian">
-      <div className="mx-auto max-w-[1440px] px-6 py-14 lg:px-12 lg:py-20">
-        <div className="border border-obsidian-rule bg-obsidian-surface px-6 py-12 lg:px-14 lg:py-16">
-          <Eyebrow className="text-cypress-tint">
-            LIVE INTERACTIVE WORKBENCH · POWERED BY MODAL L40S
-          </Eyebrow>
-          <h2 className="mt-5 max-w-3xl text-[clamp(2rem,4.4vw,3.75rem)] font-bold leading-[1.02] tracking-[-0.03em] text-primary-foreground">
-            Try CAI-1 on real held-out P&amp;IDs right now.
-          </h2>
-          <p className="mt-5 max-w-2xl text-[16px] leading-[1.65] text-primary-foreground/70">
-            <Rich codeClassName="text-navy-tint">
-              {
-                "Scan unseen OPEN100 crops into ISO 15926 DEXPI XML, run multi-turn tool queries across 12 plant sheets, test safety traps, or speak straight into Gemma 4's native `audio_tower`."
-              }
-            </Rich>
-          </p>
-          <div className="mt-9 flex flex-wrap items-center gap-x-6 gap-y-4 border-t border-obsidian-rule pt-7">
-            <StudioLink className="h-11 px-5 text-sm" />
-            <p className="font-mono text-[11px] tracking-[0.06em] text-primary-foreground/55">
-              Scale-to-zero Modal L40S · 0% Whisper · Optional Base Gemma 4 compare
+    <section className="px-3 sm:px-4">
+      <Reveal>
+        <div className="studio-scope relative mx-auto max-w-[1720px] overflow-hidden rounded-3xl bg-background shadow-lift ring-1 ring-hairline">
+          <div aria-hidden="true" className="wash-cypress pointer-events-none absolute inset-0" />
+          <div className="relative mx-auto max-w-[1440px] px-6 py-16 lg:px-12 lg:py-24">
+            <p className="inline-flex items-center gap-2.5 rounded-full bg-card px-3.5 py-1.5 font-mono text-[10.5px] font-medium uppercase tracking-[0.16em] text-cypress-tint ring-1 ring-hairline">
+              <span className="size-1.5 rounded-full bg-cypress-tint" aria-hidden="true" />
+              LIVE INTERACTIVE WORKBENCH · POWERED BY MODAL L40S
             </p>
+            <h2 className="mt-6 max-w-3xl text-[clamp(2rem,4.2vw,3.5rem)] font-bold leading-[1.04] tracking-[-0.035em] text-ink">
+              Try CAI-1 on real held-out P&amp;IDs right now.
+            </h2>
+            <p className="mt-5 max-w-2xl text-[16px] leading-[1.65] text-ink-muted">
+              <Rich codeClassName="text-navy-tint">
+                {
+                  "Scan unseen OPEN100 crops into ISO 15926 DEXPI XML, run multi-turn tool queries across 12 plant sheets, test safety traps, or speak straight into Gemma 4's native `audio_tower`."
+                }
+              </Rich>
+            </p>
+            <div className="mt-9 flex flex-wrap items-center gap-x-6 gap-y-4">
+              <StudioLink className="h-12 px-6 text-sm" />
+              <p className="font-mono text-[11px] tracking-[0.06em] text-ink-muted">
+                Scale-to-zero Modal L40S · 0% Whisper · Optional Base Gemma 4 compare
+              </p>
+            </div>
           </div>
         </div>
-      </div>
+      </Reveal>
     </section>
   );
 }
@@ -44,15 +49,15 @@ function CodeBlock({ label, note, code }: { label: string; note: string; code: s
     );
   };
   return (
-    <div className="min-w-0 border border-ink bg-background">
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 border-b border-rule px-5 py-3">
+    <div className={cn(SURFACE, "min-w-0 overflow-hidden")}>
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 border-b border-hairline px-5 py-3">
         <p className="min-w-0 text-[14px] font-medium text-ink">
           {label} <span className="font-mono text-[11px] font-normal text-ink-muted">{note}</span>
         </p>
         <button
           type="button"
           onClick={copy}
-          className="h-7 w-[68px] shrink-0 border border-ink font-mono text-[11px] text-ink transition-colors hover:bg-band"
+          className="h-8 w-[72px] shrink-0 rounded-full font-mono text-[11px] text-ink ring-1 ring-hairline transition-all duration-300 hover:-translate-y-0.5 hover:bg-band hover:shadow-soft motion-reduce:hover:translate-y-0"
         >
           {copied ? "Copied" : "Copy"}
         </button>
@@ -76,16 +81,20 @@ export function Reproduce() {
         note="public.ecr.aws/whitecircle/halo:hopper-1.3.0 · 1x H100 · zero tokens once public"
       />
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
+        <Reveal>
         <CodeBlock
           label="Frozen 3-seed 4-gate evaluation"
           note="~9 min"
-          code="python3 projects/industrial_gemma/eval/run_eval.py --backend hf --model bartdarebel/cai-1-e4b --run-name cai1_e4b_repro --seeds 42,43,44 --gates 1,2,3,4 --batch-size 16"
+          code="python3 projects/cai1/eval/run_eval.py --backend hf --model bartdarebel/cai-1-e4b --run-name cai1_e4b_repro --seeds 42,43,44 --gates 1,2,3,4 --batch-size 16"
         />
+        </Reveal>
+        <Reveal delay={110}>
         <CodeBlock
           label="Public SFT retraining"
           note="from bartdarebel/cai-1-pid-dataset"
-          code="bash projects/industrial_gemma/scripts/repro_train_e4b.sh"
+          code="bash projects/cai1/scripts/repro_train_e4b.sh"
         />
+        </Reveal>
       </div>
     </Section>
   );
@@ -132,40 +141,43 @@ const PLATFORMS = [
 
 export function Platforms() {
   return (
-    <Section id="platforms" band>
+    <Section id="platforms" wash="navy">
       <SectionHead eyebrow="07 · PLATFORMS & STACK USED" title="Exact tools, compute and evaluation stack." />
-      <div className="overflow-x-auto border border-ink bg-background">
-        <table className="w-full min-w-[1040px] border-collapse text-left">
-          <thead>
-            <tr className="border-b border-ink">
-              {["Platform", "Role in CAI-1", "Scale & Verified Usage", "Why"].map((h) => (
-                <th
-                  key={h}
-                  scope="col"
-                  className="border-l border-rule px-5 py-3.5 font-mono text-[10.5px] font-medium uppercase tracking-[0.16em] text-ink-muted first:border-l-0"
-                >
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {PLATFORMS.map((p, i) => (
-              <tr key={p.name} className="border-t border-rule align-top first:border-t-0">
-                <th scope="row" className="w-[19%] px-5 py-5 text-[15px] font-bold leading-snug text-ink">
-                  <span className="mr-2 font-mono text-[11px] font-medium text-ink-muted">0{i + 1}</span>
-                  {p.name}
-                </th>
-                {[p.role, p.scale, p.why].map((cell) => (
-                  <td key={cell} className="border-l border-rule px-5 py-5 text-[13.5px] leading-[1.65] text-ink-muted">
-                    <Rich>{cell}</Rich>
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <ul className="grid grid-cols-[minmax(0,1fr)] gap-6 md:grid-cols-2 xl:grid-cols-3">
+        {PLATFORMS.map((p, i) => (
+          <li key={p.name} className="flex">
+            <Reveal delay={(i % 3) * 100} className="flex flex-1">
+              <article
+                className={cn(
+                  SURFACE,
+                  "flex flex-1 flex-col px-6 py-6 transition-all duration-500 hover:-translate-y-1 hover:shadow-lift motion-reduce:hover:translate-y-0 lg:px-7",
+                )}
+              >
+                <p className="font-mono text-[11px] font-medium text-cypress">0{i + 1}</p>
+                <h3 className="mt-2 text-[18px] font-bold leading-snug tracking-[-0.01em] text-ink">{p.name}</h3>
+                <dl className="mt-4 space-y-4 text-[13.5px] leading-[1.65] text-ink-muted">
+                  {(
+                    [
+                      ["Role in CAI-1", p.role],
+                      ["Scale & verified usage", p.scale],
+                      ["Why", p.why],
+                    ] as const
+                  ).map(([term, text]) => (
+                    <div key={term}>
+                      <dt className="font-mono text-[10.5px] font-medium uppercase tracking-[0.14em] text-ink">
+                        {term}
+                      </dt>
+                      <dd className="mt-1 break-words">
+                        <Rich>{text}</Rich>
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </article>
+            </Reveal>
+          </li>
+        ))}
+      </ul>
     </Section>
   );
 }
@@ -179,7 +191,7 @@ const FOOTER_LINKS = [
 
 export function SiteFooter() {
   return (
-    <footer className="border-t border-ink bg-background">
+    <footer className="border-t border-hairline bg-background">
       <div className="mx-auto max-w-[1440px] px-6 lg:px-12">
         <div className="flex flex-col gap-5 py-8 lg:flex-row lg:items-center lg:justify-between">
           <p className="text-[15px] font-bold text-ink">
@@ -200,8 +212,8 @@ export function SiteFooter() {
             ))}
           </ul>
         </div>
-        <div className="flex flex-col gap-2 border-t border-rule py-5 font-mono text-[11px] text-ink-muted sm:flex-row sm:justify-between">
-          <p>Team lead: @bartex · Apache 2.0 · Read-only engineering co-pilot</p>
+        <div className="flex flex-col gap-2 border-t border-hairline py-5 font-mono text-[11px] text-ink-muted sm:flex-row sm:justify-between">
+          <p>Team lead: @bartdarebel · Apache 2.0 · Read-only engineering co-pilot</p>
           <p>Gemma is a trademark of Google LLC.</p>
         </div>
       </div>

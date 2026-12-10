@@ -30,7 +30,11 @@ use the editor.
 <!-- LOVABLE:END -->
 
 ## Project rules
+- Benchmark chart PNGs live in `public/charts/` and are referenced as `/charts/<file>` (user asked for this location).
 - Photos and drawings the pages show live in `public/images/` and are referenced as `/images/<file>` (user asked for this location; do not move them to asset pointers).
-- All colors are tokens in `src/styles.css` (`ink`, `rule`, `band`, `cypress`, `navy`, `obsidian*`); components use token classes only, so the palette can change in one place.
+- All colors are tokens in `src/styles.css` (`ink`, `rule`, `hairline`, `band`, `card`, `cypress`, `navy`, `paper`); components use token classes only, so the palette can change in one place.
+- Dark areas wrap themselves in the `studio-scope` class, which re-points the same tokens to the obsidian palette; never write separate dark classes.
+- Scroll reveals use the `Reveal` primitive and motion is CSS keyframes in `src/styles.css` (no animation library), each with a `prefers-reduced-motion` fallback.
+- `/studio` code lives in `src/components/studio/`; every Modal response is normalized in `api.ts` before a component reads it, because the service returns loosely typed JSON.
 - `SiteHeader` (`src/components/site-header.tsx`) is the single header for every route; each route renders it itself so `/` and `/studio` stay identical.
-- Home page sections live in `src/components/home/`; shared primitives (`Section`, `SectionHead`, `Rich`, `CountUp`) in `src/components/home/primitives.tsx`. `Rich` renders backtick spans as mono code, so copy keeps its tags inline.
+- Home page sections live in `src/components/home/`; shared primitives (`Section`, `SectionHead`, `Rich`, `CountUp`, `Reveal`) in `src/components/home/primitives.tsx`. `Rich` renders backtick spans as mono code, so copy keeps its tags inline.

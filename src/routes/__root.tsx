@@ -87,7 +87,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         content:
           "CAI-1 is a pair of open-weights Apache 2.0 models that turn P&ID scans into a plant graph you can question.",
       },
-      { name: "author", content: "@bartex" },
+      { name: "author", content: "@bartdarebel" },
       { property: "og:title", content: "CAI-1 - Open models that read P&IDs" },
       {
         property: "og:description",

@@ -8,9 +8,9 @@ import { Benchmarks } from "@/components/home/benchmarks";
 import { Method } from "@/components/home/method";
 import { Platforms, Reproduce, SiteFooter, StudioPortal } from "@/components/home/closing";
 
-const TITLE = "CAI-1 - Read the plant. Open P&ID and plant-graph models";
+const TITLE = "CAI-1 - Industrial vision that never guesses";
 const DESCRIPTION =
-  "CAI-1 turns P&ID scans into a plant graph you can question, calls read-only tools to answer, and says so when the drawing does not hold the answer. Two open models, Apache 2.0.";
+  "Open-weights models for grounded P&ID digitization, 12-sheet plant-graph reasoning, and verified safety abstention. Two Gemma 4 models, Apache 2.0.";
 
 // The home route ships no og:image, so serve-time hosting can inject the
 // project's social preview (explicit og:image or latest screenshot).
@@ -30,7 +30,7 @@ export const Route = createFileRoute("/")({
 
 function Index() {
   return (
-    <div className="min-h-screen bg-background text-ink">
+    <div className="min-h-screen bg-band text-ink">
       <SiteHeader />
       <main>
         <Hero />
@@ -39,7 +39,9 @@ function Index() {
         <Safety />
         <Benchmarks />
         <Method />
-        <StudioPortal />
+        <div className="py-6">
+          <StudioPortal />
+        </div>
         <Reproduce />
         <Platforms />
       </main>

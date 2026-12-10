@@ -28,3 +28,9 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+- Photos and drawings the pages show live in `public/images/` and are referenced as `/images/<file>` (user asked for this location; do not move them to asset pointers).
+- All colors are tokens in `src/styles.css` (`ink`, `rule`, `band`, `cypress`, `navy`, `obsidian*`); components use token classes only, so the palette can change in one place.
+- `SiteHeader` (`src/components/site-header.tsx`) is the single header for every route; each route renders it itself so `/` and `/studio` stay identical.
+- Home page sections live in `src/components/home/`; shared primitives (`Section`, `SectionHead`, `Rich`, `CountUp`) in `src/components/home/primitives.tsx`. `Rich` renders backtick spans as mono code, so copy keeps its tags inline.

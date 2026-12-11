@@ -1,21 +1,51 @@
 import { useMemo, useRef, useState, type PointerEvent } from "react";
 import { cn } from "@/lib/utils";
-import { useSheet } from "@/components/sheet-view";
+import { sheetHeight } from "@/components/sheet-view";
 import { XmlView } from "@/components/xml-view";
-import { parseScan, xmlBlockFor, xmlLines } from "@/components/studio/api";
-import { SAMPLE_SHEET7 } from "@/components/studio/sample-data";
+import { parseScan, sheetImageUrl, xmlBlockFor, xmlLines } from "@/components/studio/api";
+import { SAMPLE_SHEET0, SAMPLE_SHEET6, SAMPLE_SHEET7 } from "@/components/studio/sample-data";
 import { Metrics, Reveal, Section, SectionHead, SURFACE } from "./primitives";
 
-// Real CAI-1-E4B read of OPEN100 sheet 7 (PID 210-1), saved from the live service.
-const SCAN = parseScan(SAMPLE_SHEET7);
-const LINES = xmlLines(SCAN.dexpiXml);
-const BLOCKS = SCAN.objects.map((o) => xmlBlockFor(LINES, o.bbox));
+// Real CAI-1-E4B reads of three OPEN100 sheets, saved from the live service.
+const SHEETS = (
+  [
+    ["7", "Sheet 07 · Aux Cooling", "PID 210-1 aux cooling water system", SAMPLE_SHEET7],
+    ["0", "Sheet 00 · Main Steam", "PID 140-1 main steam system", SAMPLE_SHEET0],
+    ["6", "Sheet 06 · Reactor Coolant", "PID 100-2 reactor coolant system", SAMPLE_SHEET6],
+  ] as const
+).map(([id, label, name, sample]) => {
+  const scan = parseScan(sample);
+  const lines = xmlLines(scan.dexpiXml);
+  const height = sheetHeight(id);
+  const k = height / 1000; // boxes arrive in a 0 to 1000 grid on both axes
+  return {
+    id,
+    label,
+    name,
+    height,
+    count: scan.objects.length,
+    lines,
+    blocks: scan.objects.map((o) => xmlBlockFor(lines, o.bbox)),
+    boxes: scan.objects.map((o) => ({
+      tag: o.tag,
+      review: o.review,
+      x: o.bbox[0],
+      y: o.bbox[1] * k,
+      w: o.bbox[2] - o.bbox[0],
+      h: (o.bbox[3] - o.bbox[1]) * k,
+    })),
+  };
+});
+type Sheet = (typeof SHEETS)[number];
 const BASE_OUTPUT = '{"ask_expert": true, "objects": []}';
 
-// The band of the sheet the three evaluation tiles sit in.
-const VIEW = { x: 0, y: 70, w: 1000, h: 480 };
-const LENS_R = 92;
-const ZOOM = 1.15;
+const LENS_R = 74;
+const ZOOM = 1.6;
+/** The lens starts on the first tagged symbol the model read, never on a blank margin. */
+const startAt = (sheet: Sheet | undefined): [number, number] => {
+  const b = sheet?.boxes[0];
+  return b ? [b.x + b.w / 2, b.y + b.h / 2] : [500, (sheet?.height ?? 667) / 2];
+};
 
 const METRICS = [
   { value: "0.0% → 61.6%", label: "Symbols found", note: "Gate 1 BBox F1 · OPEN100 · 3 seeds" },
@@ -24,35 +54,31 @@ const METRICS = [
 ];
 
 export function Xray() {
-  const sheet = useSheet("7", "static");
-  const height = sheet?.geo.height ?? 666.9;
-  const k = height / 1000; // boxes arrive in a 0 to 1000 grid on both axes
+  const [index, setIndex] = useState(0);
+  const sheet = SHEETS[index] ?? SHEETS[0];
   const [mode, setMode] = useState<"cai" | "base">("cai");
-  const [lens, setLens] = useState<[number, number]>([268, 372]);
+  const [lens, setLens] = useState<[number, number]>(() => startAt(SHEETS[0]));
   const [active, setActive] = useState<number | null>(0);
   const svg = useRef<SVGSVGElement>(null);
   const cai = mode === "cai";
+  const boxes = useMemo(() => sheet?.boxes ?? [], [sheet]);
+  const height = sheet?.height ?? 667;
 
-  const boxes = useMemo(
-    () =>
-      SCAN.objects.map((o) => ({
-        tag: o.tag,
-        review: o.review,
-        x: o.bbox[0],
-        y: o.bbox[1] * k,
-        w: o.bbox[2] - o.bbox[0],
-        h: (o.bbox[3] - o.bbox[1]) * k,
-      })),
-    [k],
-  );
+  const open = (i: number) => {
+    const next = SHEETS[i];
+    if (!next) return;
+    setIndex(i);
+    setActive(next.boxes.length > 0 ? 0 : null);
+    setLens(startAt(next));
+  };
 
   const move = (e: PointerEvent<SVGSVGElement>) => {
     const el = svg.current;
     const ctm = el?.getScreenCTM();
     if (!el || !ctm) return;
     const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
-    const x = Math.min(VIEW.x + VIEW.w, Math.max(VIEW.x, p.x));
-    const y = Math.min(VIEW.y + VIEW.h, Math.max(VIEW.y, p.y));
+    const x = Math.min(1000, Math.max(0, p.x));
+    const y = Math.min(height, Math.max(0, p.y));
     setLens([x, y]);
     const hit = boxes.findIndex((b) => x >= b.x - 5 && x <= b.x + b.w + 5 && y >= b.y - 5 && y <= b.y + b.h + 5);
     if (hit >= 0) setActive(hit);
@@ -65,6 +91,8 @@ export function Xray() {
     setLens([b.x + b.w / 2, b.y + b.h / 2]);
   };
 
+  if (!sheet) return null;
+  const href = sheetImageUrl(sheet.id);
   const [lx, ly] = lens;
   const drawBoxes = (faint: boolean) =>
     boxes.map((b, i) => (
@@ -89,32 +117,74 @@ export function Xray() {
       <SectionHead
         eyebrow="01 · P&ID X-RAY"
         title="From raster drawing to ISO 15926 XML."
-        body={`Off-the-shelf Gemma 4 E4B returned \`${BASE_OUTPUT}\` on 30 of 30 held-out OPEN100 tiles. After multimodal post-training, CAI-1-E4B locates tagged symbols, traces process connections, and exports valid DEXPI XML.`}
+        body={`Off-the-shelf Gemma 4 E4B returned \`${BASE_OUTPUT}\` on 30 of 30 held-out OPEN100 tiles. After multimodal post-training, CAI-1-E4B locates tagged symbols, traces process connections, and exports valid DEXPI XML. The three sheets below are the original OPEN100 drawings with real saved reads.`}
       />
       <Reveal>
-        <div className={cn(SURFACE, "grid grid-cols-[minmax(0,1fr)] overflow-hidden lg:grid-cols-[minmax(0,1fr)_380px]")}>
-          <div className="relative h-[340px] bg-paper sm:h-[440px] lg:h-[500px]">
+        <div className={cn(SURFACE, "overflow-hidden")}>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline px-3 py-2.5">
+            <div className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg border border-hairline bg-card p-0.5" role="group" aria-label="Sheet shown">
+              {SHEETS.map((s, i) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  aria-pressed={i === index}
+                  onClick={() => open(i)}
+                  className={cn(
+                    "h-8 shrink-0 whitespace-nowrap rounded-md px-3 text-[12.5px] font-medium transition-colors duration-200",
+                    i === index ? "bg-ink text-primary-foreground" : "text-ink hover:bg-band",
+                  )}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-0.5 rounded-full border border-hairline bg-card p-0.5" role="group" aria-label="Model shown in the lens">
+              {(
+                [
+                  ["cai", "CAI-1-E4B"],
+                  ["base", "Base Gemma 4"],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={mode === key}
+                  onClick={() => setMode(key)}
+                  className={cn(
+                    "h-8 rounded-full px-3.5 text-[12.5px] font-medium transition-colors duration-200",
+                    mode === key ? "bg-cypress text-primary-foreground" : "text-ink hover:bg-band",
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="grid grid-cols-[minmax(0,1fr)] lg:grid-cols-[minmax(0,1fr)_380px]">
+          <div className="relative bg-paper" style={{ aspectRatio: `1000 / ${height}` }}>
+            <p className="absolute inset-0 flex items-center justify-center font-mono text-[11px] text-ink-muted">Loading original drawing</p>
             <svg
               ref={svg}
-              viewBox={`${VIEW.x} ${VIEW.y} ${VIEW.w} ${VIEW.h}`}
-              preserveAspectRatio="xMidYMid slice"
+              viewBox={`0 0 1000 ${height}`}
+              preserveAspectRatio="xMidYMid meet"
               className="absolute inset-0 size-full cursor-crosshair touch-pan-y select-none"
               onPointerMove={move}
               onPointerDown={move}
               role="img"
-              aria-label="OPEN100 sheet 7, PID 210-1 aux cooling water system, with a movable inspection lens"
+              aria-label={`Original OPEN100 sheet ${sheet.id}, ${sheet.name}, with a movable inspection lens`}
             >
               <defs>
                 <clipPath id="xray-lens">
                   <circle cx={lx} cy={ly} r={LENS_R} />
                 </clipPath>
               </defs>
-              {sheet ? <image href={sheet.href} x={0} y={0} width={1000} height={height} opacity={0.4} /> : null}
+              <image key={sheet.id} href={href} x={0} y={0} width={1000} height={height} />
+              <rect x={0} y={0} width={1000} height={height} fill="var(--paper)" opacity={0.45} />
               {cai ? drawBoxes(true) : null}
               <g clipPath="url(#xray-lens)">
                 <g transform={`translate(${lx} ${ly}) scale(${ZOOM}) translate(${-lx} ${-ly})`}>
                   <rect x={0} y={0} width={1000} height={height} fill="var(--paper)" />
-                  {sheet ? <image href={sheet.href} x={0} y={0} width={1000} height={height} /> : null}
+                  <image key={sheet.id} href={href} x={0} y={0} width={1000} height={height} />
                   {cai ? drawBoxes(false) : null}
                   {cai && on ? (
                     <g>
@@ -148,29 +218,8 @@ export function Xray() {
               />
             </svg>
 
-            <div className="absolute left-3 top-3 flex items-center gap-0.5 rounded-full border border-hairline bg-card p-0.5 shadow-soft" role="group" aria-label="Model shown in the lens">
-              {(
-                [
-                  ["cai", "CAI-1-E4B"],
-                  ["base", "Base Gemma 4"],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  aria-pressed={mode === key}
-                  onClick={() => setMode(key)}
-                  className={cn(
-                    "h-8 rounded-full px-3.5 text-[12.5px] font-medium transition-colors duration-200",
-                    mode === key ? "bg-cypress text-primary-foreground" : "text-ink hover:bg-band",
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
             <p className="absolute bottom-3 left-3 max-w-[calc(100%-1.5rem)] rounded-md border border-hairline bg-card px-2.5 py-1.5 font-mono text-[10.5px] text-ink-muted">
-              {cai ? "Move the lens over OPEN100 sheet 7 · PID 210-1" : `Base Gemma 4 on every tile: ${BASE_OUTPUT}`}
+              {cai ? `Move the lens over the original ${sheet.label}` : `Base Gemma 4 on every tile: ${BASE_OUTPUT}`}
             </p>
           </div>
 
@@ -185,13 +234,13 @@ export function Xray() {
                   cai ? "border-cypress-line bg-cypress-tint text-cypress" : "border-amber-line bg-amber-tint text-amber",
                 )}
               >
-                {cai ? `${SCAN.objects.length} elements` : "ask_expert true"}
+                {cai ? `${sheet.count} elements` : "ask_expert true"}
               </span>
             </div>
             {cai ? (
-              <XmlView lines={LINES} blocks={BLOCKS} active={active} onActive={focus} className="h-[240px] lg:h-auto lg:flex-1 lg:basis-0" />
+              <XmlView key={sheet.id} lines={sheet.lines} blocks={sheet.blocks} active={active} onActive={focus} className="h-[260px] lg:h-auto lg:flex-1 lg:basis-0" />
             ) : (
-              <div className="flex h-[240px] flex-col justify-center gap-3 px-5 lg:h-auto lg:flex-1">
+              <div className="flex h-[260px] flex-col justify-center gap-3 px-5 lg:h-auto lg:flex-1">
                 <pre className="whitespace-pre-wrap rounded-md border border-amber-line bg-amber-tint px-3 py-2.5 font-mono text-[12px] text-ink">
                   {BASE_OUTPUT}
                 </pre>
@@ -200,6 +249,7 @@ export function Xray() {
                 </p>
               </div>
             )}
+          </div>
           </div>
         </div>
       </Reveal>

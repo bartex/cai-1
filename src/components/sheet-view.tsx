@@ -1,63 +1,80 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { findRoute, parseSheetSvg, routeLength, type Pt, type SheetGeometry } from "@/lib/sheet-svg";
-import { API_BASE } from "@/components/studio/api";
+import { FALLBACK_SHEETS, sheetImageUrl } from "@/components/studio/api";
 
-export type LoadedSheet = { href: string; geo: SheetGeometry };
 export type Tone = "cypress" | "navy" | "amber";
 export type SheetMark = { tag: string; tone: Tone };
 
-const cache = new Map<string, Promise<LoadedSheet>>();
+const cache = new Map<string, Promise<SheetGeometry>>();
 
-async function fetchSvg(url: string): Promise<string> {
-  const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
-  if (!res.ok) throw new Error(`sheet ${res.status}`);
-  const text = await res.text();
-  if (!text.includes("<svg")) throw new Error("not an svg");
-  return text;
-}
-
-/** "live" asks the service first and falls back to the saved copy; "static" reads the saved copy. */
-export function loadSheet(id: string, source: "static" | "live"): Promise<LoadedSheet> {
-  const key = `${source}:${id}`;
-  const hit = cache.get(key);
+/**
+ * Pipe and tag geometry of a sheet, read from its saved vector copy. The copy is never drawn:
+ * every drawing on screen is the original PNG, and this only tells routes where the pipes run.
+ */
+export function loadGeometry(id: string): Promise<SheetGeometry> {
+  const hit = cache.get(id);
   if (hit) return hit;
-  const local = `/images/sheets/s${id}.svg`;
   const job = (async () => {
-    let text: string;
-    if (source === "live") {
-      try {
-        text = await fetchSvg(`${API_BASE}/api/sheet/${encodeURIComponent(id)}/svg`);
-      } catch {
-        text = await fetchSvg(local);
-      }
-    } else {
-      text = await fetchSvg(local);
-    }
-    return { href: URL.createObjectURL(new Blob([text], { type: "image/svg+xml" })), geo: parseSheetSvg(text) };
+    const res = await fetch(`/images/sheets/s${id}.svg`, { signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) throw new Error(`geometry ${res.status}`);
+    return parseSheetSvg(await res.text());
   })();
-  job.catch(() => cache.delete(key));
-  cache.set(key, job);
+  job.catch(() => cache.delete(id));
+  cache.set(id, job);
   return job;
 }
 
-export function useSheet(id: string | null, source: "static" | "live"): LoadedSheet | null {
-  const [state, setState] = useState<{ key: string; sheet: LoadedSheet } | null>(null);
-  const key = id === null ? null : `${source}:${id}`;
+export function useGeometry(id: string | null): SheetGeometry | null {
+  const [state, setState] = useState<{ id: string; geo: SheetGeometry } | null>(null);
   useEffect(() => {
     if (id === null) return;
     let live = true;
-    loadSheet(id, source).then(
-      (sheet) => {
-        if (live) setState({ key: `${source}:${id}`, sheet });
+    loadGeometry(id).then(
+      (geo) => {
+        if (live) setState({ id, geo });
       },
       () => undefined,
     );
     return () => {
       live = false;
     };
-  }, [id, source]);
-  return state && state.key === key ? state.sheet : null;
+  }, [id]);
+  return state && state.id === id ? state.geo : null;
+}
+
+/**
+ * The original PNG of a sheet, uncropped. The note sits behind the opaque drawing, so it only
+ * shows while the drawing loads. Retries a few times, because the service may still be waking up.
+ */
+export function SheetImage({ id, alt, className }: { id: string; alt: string; className?: string }) {
+  const [state, setState] = useState({ id, attempt: 0 });
+  const attempt = state.id === id ? state.attempt : 0;
+  const timer = useRef(0);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const base = sheetImageUrl(id);
+  const failed = attempt > 4;
+  return (
+    <>
+      <span className="absolute inset-0 flex items-center justify-center font-mono text-[11px] text-ink-muted">
+        {failed ? "Drawing unavailable right now" : "Loading original drawing"}
+      </span>
+      {failed ? null : (
+        <img
+          key={`${id}:${attempt}`}
+          src={attempt === 0 ? base : `${base}?retry=${attempt}`}
+          alt={alt}
+          draggable={false}
+          decoding="async"
+          onError={() => {
+            window.clearTimeout(timer.current);
+            timer.current = window.setTimeout(() => setState({ id, attempt: attempt + 1 }), 2500);
+          }}
+          className={cn("absolute inset-0 size-full object-contain", className)}
+        />
+      )}
+    </>
+  );
 }
 
 export function usePrefersReducedMotion(): boolean {
@@ -80,13 +97,16 @@ const TONE_BORDER: Record<Tone, string> = {
 const TONE_TEXT: Record<Tone, string> = { cypress: "text-cypress", navy: "text-navy", amber: "text-amber" };
 const TONE_VAR: Record<Tone, string> = { cypress: "var(--cypress)", navy: "var(--navy)", amber: "var(--amber)" };
 
+const RATIO = new Map(FALLBACK_SHEETS.map((s) => [s.id, s.height / s.width]));
+/** Height of a sheet when its width is 1000. */
+export const sheetHeight = (id: string) => 1000 * (RATIO.get(id) ?? 0.667);
+
 /**
  * One small plant sheet. Routes follow the drawn pipes as a thin continuous line with a
  * gliding dot; tags sit in opaque pills above the line so nothing crosses their text.
  */
 export function SheetMini({
   id,
-  source,
   title,
   tone,
   marks = [],
@@ -94,28 +114,27 @@ export function SheetMini({
   caption,
 }: {
   id: string;
-  source: "static" | "live";
   title: string;
   tone?: Tone | undefined;
   marks?: SheetMark[];
   routes?: [string, string][];
   caption?: string | undefined;
 }) {
-  const sheet = useSheet(id, source);
+  const geo = useGeometry(id);
   const reduced = usePrefersReducedMotion();
-  const height = sheet?.geo.height ?? 667;
+  const height = sheetHeight(id);
 
   const lines: Pt[][] = [];
-  if (sheet) {
+  if (geo) {
     for (const [from, to] of routes) {
-      const pts = findRoute(sheet.geo, from, to);
+      const pts = findRoute(geo, from, to);
       if (pts && pts.length > 1) lines.push(pts);
     }
   }
   const pills: { tag: string; tone: Tone; at: Pt }[] = [];
-  if (sheet) {
+  if (geo) {
     for (const mark of marks) {
-      const at = sheet.geo.labels.get(mark.tag)?.[0];
+      const at = geo.labels.get(mark.tag)?.[0];
       if (at && !pills.some((p) => p.tag === mark.tag)) pills.push({ ...mark, at });
     }
   }
@@ -133,9 +152,7 @@ export function SheetMini({
         className="relative overflow-hidden rounded-sm border border-hairline bg-paper"
         style={{ aspectRatio: `1000 / ${height}` }}
       >
-        {sheet ? (
-          <img src={sheet.href} alt={`Drawing of ${title}`} className="absolute inset-0 size-full" draggable={false} />
-        ) : null}
+        <SheetImage id={id} alt={`Original drawing of ${title}`} />
         <svg viewBox={`0 0 1000 ${height}`} className="absolute inset-0 size-full" aria-hidden="true">
           {lines.map((pts, i) => {
             const d = pts.map((p, j) => `${j === 0 ? "M" : "L"}${p[0]} ${p[1]}`).join(" ");

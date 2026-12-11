@@ -2,7 +2,23 @@
 // because the service returns loosely typed JSON.
 
 export const API_BASE = "https://bart-szczepanski--cai1-inference-cai1server-web.us-east.modal.run";
-export const MODEL = { id: "bartdarebel/cai-1-e4b", label: "CAI-1-E4B" } as const;
+
+export type ModelKey = "e4b" | "26b";
+export const MODELS: Record<ModelKey, { id: string; label: string; short: string; note: string }> = {
+  e4b: { id: "bartdarebel/cai-1-e4b", label: "CAI-1-E4B", short: "E4B", note: "fast edge and voice" },
+  "26b": {
+    id: "bartdarebel/cai-1-26b-a4b",
+    label: "CAI-1-26B-A4B",
+    short: "26B-A4B",
+    note: "dense P&ID OCR, 72.4% BBox / 64.5% Tag F1",
+  },
+};
+/** Display name for a model id the service reports. */
+export const modelLabel = (id: string | null): string =>
+  Object.values(MODELS).find((m) => m.id === id)?.label ?? id ?? MODELS.e4b.label;
+
+/** The original full-resolution OPEN100 drawing, as the service serves it. */
+export const sheetImageUrl = (id: string) => `${API_BASE}/api/sheet/${encodeURIComponent(id)}/image`;
 
 export const PROMPTS = [
   {
@@ -151,9 +167,14 @@ export function parseSheets(data: unknown): { sheets: SheetInfo[]; totalNodes: n
 export type Box = [number, number, number, number];
 export type PidObject = { tag: string; symbolClass: string; bbox: Box; tile: string | null; review: boolean };
 export type PidConnection = { from: string; to: string; lineType: string | null };
+/** A zone of the sheet the model inspected, as fractions of the full drawing. */
+export type ScanRegion = { id: string; x: number; y: number; w: number; h: number };
 export type ScanResult = {
   model: string | null;
   sheetId: string | null;
+  /** "region" when the read covered one selected crop box. */
+  mode: string | null;
+  regions: ScanRegion[];
   tilesRead: number | null;
   askExpert: boolean;
   reviewCount: number;
@@ -187,10 +208,20 @@ export function parseScan(data: unknown): ScanResult {
     const to = str(c["to"]);
     if (from && to) connections.push({ from, to, lineType: str(c["line_type"]) });
   }
+  const regions: ScanRegion[] = [];
+  arr(d["scanned_regions"]).forEach((item, i) => {
+    const r = rec(item);
+    const p = rec(r["placement"]);
+    const [x, y, w, h] = [p["x"], p["y"], p["w"], p["h"]].map(num);
+    if (x == null || y == null || w == null || h == null || w <= 0 || h <= 0) return;
+    regions.push({ id: str(first(r["tile_id"], r["id"])) ?? `T${i + 1}`, x, y, w, h });
+  });
   const { dexpi_xml: _xml, tile_runs: _tiles, raw: _raw, ...rest } = d;
   return {
     model: str(d["model"]),
     sheetId: str(d["sheet_id"]),
+    mode: str(d["mode"]),
+    regions,
     tilesRead: num(d["tiles_read"]),
     askExpert: d["ask_expert"] === true,
     reviewCount: num(d["review_count"]) ?? objects.filter((o) => o.review).length,
@@ -246,7 +277,18 @@ export function xmlBlockFor(lines: string[], box: Box): [number, number] | null 
 
 /* ---------- Plant graph and voice agent ---------- */
 
-export type GraphTurn = { tool: string; args: string; summary: string; raw: string | null };
+export type GraphTurn = {
+  tool: string;
+  args: string;
+  summary: string;
+  raw: string | null;
+  /** Tags this step asked about or returned, for jumping to them on the drawing. */
+  tags: string[];
+  /** The sheet this step named, when it named one. */
+  sheetId: string | null;
+};
+/** Where a tag sits on a sheet; the box is in a 0 to 1000 grid on both axes. */
+export type TagLocation = { sheetId: string; tag: string; symbolClass: string | null; bbox: Box };
 export type GraphResult = {
   model: string | null;
   turns: GraphTurn[];
@@ -254,8 +296,9 @@ export type GraphResult = {
   answer: string | null;
   tags: string[];
   count: number | null;
-  /** Sheets the tools touched, in the order they appeared. */
+  /** Sheets the answer is about: the service's matched sheets, then any other sheet the tools touched. */
   sheetIds: string[];
+  locations: TagLocation[];
   /** Tags the model asked the tools about. */
   askedTags: string[];
   /** Start and end of a path the model asked for, when it asked for one. */
@@ -338,7 +381,34 @@ export function normalizeGraph(data: unknown): GraphResult {
     const r = rec(result);
     seeSheet(r["sheet_id"]);
     for (const m of arr(r["matches"])) seeSheet(rec(m)["sheet_id"]);
-    turns.push({ tool, args: inlineArgs(args), summary: summarizeResult(result), raw: pretty(result) });
+    const tags: string[] = [];
+    const seeTag = (t: string | null) => {
+      if (t && !tags.includes(t)) tags.push(t);
+    };
+    for (const key of ["tag", "source_tag", "target_tag"]) seeTag(str(args[key]));
+    for (const key of ["valves", "path_tags", "connected_tags", "tags"]) names(r[key]).forEach(seeTag);
+    turns.push({ tool, args: inlineArgs(args), summary: summarizeResult(result), raw: pretty(result), tags, sheetId: str(args["sheet_id"]) });
+  }
+
+  const matched: string[] = [];
+  for (const v of arr(d["matched_sheets"])) {
+    const id = typeof v === "number" ? String(v) : str(v);
+    if (id && !matched.includes(id)) matched.push(id);
+  }
+  const locations: TagLocation[] = [];
+  for (const item of arr(d["tag_locations"])) {
+    const l = rec(item);
+    const rawId = l["sheet_id"];
+    const sheetId = typeof rawId === "number" ? String(rawId) : str(rawId);
+    const tag = str(l["tag"]);
+    const [x1, y1, x2, y2] = arr(first(l["bbox_1000"], l["bbox"])).map(num);
+    if (!sheetId || !tag || x1 == null || y1 == null || x2 == null || y2 == null) continue;
+    locations.push({
+      sheetId,
+      tag,
+      symbolClass: str(l["symbol_class"]),
+      bbox: [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)],
+    });
   }
 
   let final = first(d["final_parsed"], d["final_raw"], d["final"], d["answer"]);
@@ -360,7 +430,8 @@ export function normalizeGraph(data: unknown): GraphResult {
     answer,
     tags: arr(f["tags"]).filter((t): t is string => typeof t === "string"),
     count: num(f["count"]),
-    sheetIds,
+    sheetIds: [...matched, ...sheetIds.filter((id) => !matched.includes(id))],
+    locations,
     askedTags,
     path,
     toolCalls: num(d["tool_calls"]) ?? turns.length,

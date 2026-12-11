@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 import { useGpuStatus } from "@/lib/gpu-status";
-import { MODEL } from "@/components/studio/api";
+import { MODELS, type ModelKey } from "@/components/studio/api";
 
 const NAV = [
   { label: "X-ray", id: "xray" },
@@ -88,32 +88,89 @@ function SectionNav() {
   );
 }
 
-function ModeToggle({ mode }: { mode: StudioMode }) {
+/** Search params for a Studio link; the defaults (Digitizer, E4B) stay out of the URL. */
+const studioSearch = (mode: StudioMode, model: ModelKey) => ({
+  ...(mode === "agent" ? { mode: "agent" as const } : {}),
+  ...(model === "26b" ? { model: "26b" as const } : {}),
+});
+
+function ModeToggle({ mode, model }: { mode: StudioMode; model: ModelKey }) {
   const item = (on: boolean) =>
     cn(
       "inline-flex h-8 items-center whitespace-nowrap rounded-md px-3 text-[12.5px] font-medium transition-colors duration-200",
-      on ? "bg-cypress text-primary-foreground" : "text-ink hover:bg-band",
+      on ? "bg-ink text-primary-foreground" : "text-ink hover:bg-band",
     );
   return (
     <div className="flex items-center gap-0.5 rounded-lg border border-hairline bg-card p-0.5" role="group" aria-label="Studio mode">
-      <Link to="/studio" search={{}} aria-current={mode === "digitizer" ? "page" : undefined} className={item(mode === "digitizer")}>
-        <span className="sm:hidden">Digitizer</span>
-        <span className="hidden sm:inline">P&amp;ID Digitizer</span>
+      <Link
+        to="/studio"
+        search={studioSearch("digitizer", model)}
+        aria-current={mode === "digitizer" ? "page" : undefined}
+        className={item(mode === "digitizer")}
+      >
+        <span className="xl:hidden">Digitizer</span>
+        <span className="hidden xl:inline">P&amp;ID Digitizer</span>
       </Link>
       <Link
         to="/studio"
-        search={{ mode: "agent" }}
+        search={studioSearch("agent", model)}
         aria-current={mode === "agent" ? "page" : undefined}
         className={item(mode === "agent")}
       >
-        <span className="sm:hidden">Agent</span>
-        <span className="hidden sm:inline">Plant Graph &amp; Voice Agent</span>
+        <span className="xl:hidden">Agent</span>
+        <span className="hidden xl:inline">Plant Graph &amp; Voice Agent</span>
       </Link>
     </div>
   );
 }
 
-export function SiteHeader({ variant = "home", mode = "digitizer" }: { variant?: "home" | "studio"; mode?: StudioMode }) {
+/** Which CAI-1 model the Studio runs: Cypress for E4B, Steel Navy for 26B-A4B. */
+export function ModelSwitch({ mode, model, wide = false }: { mode: StudioMode; model: ModelKey; wide?: boolean }) {
+  return (
+    <div
+      className={cn("flex items-center gap-0.5 rounded-lg border border-hairline bg-card p-0.5", wide && "w-full")}
+      role="group"
+      aria-label="Model"
+    >
+      {(["e4b", "26b"] as const).map((key) => {
+        const m = MODELS[key];
+        const on = model === key;
+        return (
+          <Link
+            key={key}
+            to="/studio"
+            search={studioSearch(mode, key)}
+            replace
+            aria-current={on ? "true" : undefined}
+            title={`${m.id} · ${m.note}`}
+            className={cn(
+              "inline-flex h-8 items-center justify-center whitespace-nowrap rounded-md px-3 font-mono text-[11.5px] font-medium transition-colors duration-200",
+              wide && "flex-1",
+              on ? (key === "e4b" ? "bg-cypress text-primary-foreground" : "bg-navy text-primary-foreground") : "text-ink hover:bg-band",
+            )}
+          >
+            {wide ? m.label : (
+              <>
+                <span className="2xl:hidden">{m.short}</span>
+                <span className="hidden 2xl:inline">{m.label}</span>
+              </>
+            )}
+          </Link>
+        );
+      })}
+    </div>
+  );
+}
+
+export function SiteHeader({
+  variant = "home",
+  mode = "digitizer",
+  model = "e4b",
+}: {
+  variant?: "home" | "studio";
+  mode?: StudioMode;
+  model?: ModelKey;
+}) {
   const studio = variant === "studio";
   return (
     <header className="sticky top-0 z-50 h-[60px] shrink-0 border-b border-hairline bg-header">
@@ -130,8 +187,8 @@ export function SiteHeader({ variant = "home", mode = "digitizer" }: { variant?:
           </Link>
           {studio ? (
             <>
-              <span className="hidden font-mono text-[11px] text-ink-muted md:inline">/ studio</span>
-              <ModeToggle mode={mode} />
+              <span className="hidden font-mono text-[11px] text-ink-muted lg:inline">/ studio</span>
+              <ModeToggle mode={mode} model={model} />
             </>
           ) : (
             <span className="hidden border-l border-hairline pl-4 font-mono text-[9.5px] tracking-[0.18em] text-ink-muted xl:inline">
@@ -143,12 +200,12 @@ export function SiteHeader({ variant = "home", mode = "digitizer" }: { variant?:
         {studio ? null : <SectionNav />}
 
         <div className="flex shrink-0 items-center gap-3 justify-self-end sm:gap-4">
-          <GpuStatus className={studio ? "hidden sm:inline-flex" : "hidden sm:inline-flex"} />
+          <GpuStatus className={studio ? "hidden lg:inline-flex" : "hidden sm:inline-flex"} />
           {studio ? (
             <>
-              <span className="hidden rounded-md border border-hairline bg-band px-2.5 py-1.5 font-mono text-[11px] text-ink xl:inline">
-                <span className="font-medium text-cypress">{MODEL.label}</span> · {MODEL.id}
-              </span>
+              <div className="hidden md:block">
+                <ModelSwitch mode={mode} model={model} />
+              </div>
               <Link
                 to="/"
                 aria-label="Back to the overview"

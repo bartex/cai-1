@@ -164,7 +164,7 @@ export function Agent() {
           </div>
           <div key={s.key} className="grid grid-cols-[minmax(0,1fr)] gap-3 bg-band p-3 sm:grid-cols-3">
             {s.sheets.map((sheet) => (
-              <SheetMini key={sheet.id} source="static" {...sheet} />
+              <SheetMini key={sheet.id} {...sheet} />
             ))}
           </div>
           <p className="border-t border-hairline px-4 py-3 text-[13.5px] leading-relaxed text-ink-muted">

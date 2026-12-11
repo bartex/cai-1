@@ -94,11 +94,11 @@ export function SectionHead({ eyebrow, title, body }: { eyebrow: string; title: 
         <span className="text-cypress">{no}</span>
         {rest.length > 0 ? ` · ${rest.join(" · ")}` : null}
       </Eyebrow>
-      <h2 className="mt-4 max-w-3xl text-[clamp(1.9rem,3.4vw,2.6rem)] font-bold leading-[1.08] tracking-[-0.03em] text-ink">
+      <h2 className="mt-4 max-w-[880px] text-[clamp(1.9rem,3.4vw,2.6rem)] font-bold leading-[1.08] tracking-[-0.03em] text-ink">
         {title}
       </h2>
       {body ? (
-        <p className="mt-4 max-w-[640px] text-[15.5px] leading-[1.65] text-ink-muted">
+        <p className="mt-4 max-w-[880px] text-[15.5px] leading-[1.65] text-ink-muted">
           <Rich>{body}</Rich>
         </p>
       ) : null}

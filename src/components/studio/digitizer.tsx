@@ -1,14 +1,14 @@
-import { Hand, Minus, MousePointer2, Plus } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { Hand, Minus, MousePointer2, Plus, SquareDashedMousePointer, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent } from "react";
 import { cn } from "@/lib/utils";
 import { markGpuReady, useGpuStatus } from "@/lib/gpu-status";
-import { useSheet } from "@/components/sheet-view";
+import { SheetImage } from "@/components/sheet-view";
 import { XmlView } from "@/components/xml-view";
 import {
-  API_BASE,
   ApiError,
   CLASS_LABEL,
   FALLBACK_SHEETS,
+  MODELS,
   classKind,
   downloadBlob,
   getJson,
@@ -16,9 +16,12 @@ import {
   parseScan,
   parseSheets,
   postJson,
+  sheetImageUrl,
   xmlBlockFor,
   xmlLines,
+  type Box,
   type ClassKind,
+  type ModelKey,
   type ScanResult,
   type SheetInfo,
 } from "./api";
@@ -46,7 +49,9 @@ const LEGEND: [ClassKind, string][] = [
   ["equipment", "Equipment"],
   ["offpage", "Off-page"],
 ];
-const KNOWN = new Set(FALLBACK_SHEETS.map((s) => s.id));
+type Draft = { x0: number; y0: number; x1: number; y1: number };
+type Tool = "select" | "pan" | "region";
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 /** Loads a PNG or JPG, scales it down if it is very large, and returns it on a white ground. */
 function readImage(file: File): Promise<{ dataUrl: string; w: number; h: number }> {
@@ -76,16 +81,20 @@ function readImage(file: File): Promise<{ dataUrl: string; w: number; h: number 
   });
 }
 
-export function Digitizer() {
+export function Digitizer({ model }: { model: ModelKey }) {
   const gpu = useGpuStatus();
   const [sheets, setSheets] = useState<SheetInfo[]>(FALLBACK_SHEETS);
   const [source, setSource] = useState<Source>({ kind: "sheet", id: "7" });
   const [upload, setUpload] = useState<Extract<Source, { kind: "upload" }> | null>(null);
-  const [runs, setRuns] = useState<Record<string, Run>>(() => ({ "7": { scan: parseScan(SAMPLE_SHEET7), live: false } }));
+  const [runs, setRuns] = useState<Record<string, Run>>(() => ({ "e4b:7": { scan: parseScan(SAMPLE_SHEET7), live: false } }));
+  // A crop box the visitor drew: `draft` while dragging (drawing units), `region` once released (0 to 1000 grid).
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [region, setRegion] = useState<Box | null>(null);
+  const drawing = useRef(false);
   const [selected, setSelected] = useState<number | null>(0);
   const [hovered, setHovered] = useState<number | null>(null);
   const [tab, setTab] = useState<Tab>("topology");
-  const [tool, setTool] = useState<"select" | "pan">("select");
+  const [tool, setTool] = useState<Tool>("select");
   const [running, setRunning] = useState<number | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -115,9 +124,9 @@ export function Digitizer() {
   }, [running]);
 
   const info = source.kind === "sheet" ? (sheets.find((s) => s.id === source.id) ?? null) : null;
-  const sheet = useSheet(source.kind === "sheet" ? source.id : null, "live");
-  const key = source.kind === "sheet" ? source.id : "upload";
+  const key = `${model}:${source.kind === "sheet" ? source.id : "upload"}`;
   const run = runs[key];
+  const active = MODELS[model];
   const scan = run?.scan;
   const busy = running !== null;
 
@@ -141,9 +150,19 @@ export function Digitizer() {
     setSource(next);
     setError(null);
     setHovered(null);
-    const k = next.kind === "sheet" ? next.id : "upload";
+    setDraft(null);
+    setRegion(null);
+    const k = `${model}:${next.kind === "sheet" ? next.id : "upload"}`;
     setSelected((runs[k]?.scan.objects.length ?? 0) > 0 ? 0 : null);
   };
+  // Another model has its own reads, so the selection starts over.
+  const lastModel = useRef(model);
+  useEffect(() => {
+    if (lastModel.current === model) return;
+    lastModel.current = model;
+    setSelected(null);
+    setHovered(null);
+  }, [model]);
 
   const select = (i: number, scroll: boolean) => {
     setSelected(i);
@@ -166,7 +185,9 @@ export function Digitizer() {
       const img = await readImage(file);
       const next = { kind: "upload" as const, name: file.name, ...img };
       setUpload(next);
-      setRuns(({ upload: _old, ...rest }) => rest);
+      setRuns((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => !k.endsWith(":upload"))));
+      setDraft(null);
+      setRegion(null);
       setSource(next);
       setSelected(null);
       setHovered(null);
@@ -182,7 +203,7 @@ export function Digitizer() {
     void addFile(e.dataTransfer.files[0]);
   };
 
-  const start = async () => {
+  const start = async (crop: Box | null = null) => {
     if (busy) return;
     const controller = new AbortController();
     abort.current = controller;
@@ -195,12 +216,17 @@ export function Digitizer() {
     setElapsed(0);
     setRunning(Date.now());
     try {
-      const body = source.kind === "sheet" ? { sheet_id: source.id } : { image_url: source.dataUrl };
+      const body =
+        source.kind === "sheet"
+          ? { model: active.id, sheet_id: source.id, ...(crop ? { crop_box: crop } : {}) }
+          : { model: active.id, image_url: source.dataUrl };
       const next = parseScan(await postJson("/api/pid/analyze", body, controller.signal));
       markGpuReady();
       setRuns((prev) => ({ ...prev, [key]: { scan: next, live: true } }));
       setSelected(next.objects.length > 0 ? 0 : null);
       setHovered(null);
+      setDraft(null);
+      setRegion(null);
     } catch (err) {
       if (timedOut) setError("No answer within 4 minutes. Try again in a moment.");
       else if (!controller.signal.aborted)
@@ -229,7 +255,59 @@ export function Digitizer() {
     const o = scan?.objects[i];
     return o ? [(o.bbox[0] + o.bbox[2]) / 2, ((o.bbox[1] + o.bbox[3]) / 2) * ky] : null;
   };
-  const focusAt = focus === null ? null : center(focus);
+  const tagIndex = new Map<string, number>();
+  scan?.objects.forEach((o, i) => {
+    if (!tagIndex.has(o.tag)) tagIndex.set(o.tag, i);
+  });
+  const canRegion = source.kind === "sheet";
+  const regionTool = tool === "region" && canRegion && !busy;
+
+  // Region select: drag a crop box over the drawing instead of panning it.
+  const point = (e: PointerEvent<HTMLDivElement>): [number, number] => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return [clamp((e.clientX - r.left - x) / k, 0, content.w), clamp((e.clientY - r.top - y) / k, 0, content.h)];
+  };
+  const endRegion = (e: PointerEvent<HTMLDivElement>) => {
+    if (!drawing.current || !draft) return;
+    drawing.current = false;
+    const [px, py] = point(e);
+    const box: Box = [
+      Math.round(Math.min(draft.x0, px)),
+      Math.round(Math.min(draft.y0, py) / ky),
+      Math.round(Math.max(draft.x0, px)),
+      Math.round(Math.max(draft.y0, py) / ky),
+    ];
+    setDraft(null);
+    setRegion(box[2] - box[0] >= 15 && box[3] - box[1] >= 15 ? box : null);
+  };
+  const regionHandlers = {
+    onPointerDown: (e: PointerEvent<HTMLDivElement>) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      const [px, py] = point(e);
+      drawing.current = true;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      setRegion(null);
+      setDraft({ x0: px, y0: py, x1: px, y1: py });
+    },
+    onPointerMove: (e: PointerEvent<HTMLDivElement>) => {
+      if (!drawing.current) return;
+      const [px, py] = point(e);
+      setDraft((d) => (d ? { ...d, x1: px, y1: py } : d));
+    },
+    onPointerUp: endRegion,
+    onPointerCancel: endRegion,
+  };
+  // The crop box as fractions of the drawing, while dragging or once released.
+  const crop = draft
+    ? {
+        x: Math.min(draft.x0, draft.x1) / content.w,
+        y: Math.min(draft.y0, draft.y1) / content.h,
+        w: Math.abs(draft.x1 - draft.x0) / content.w,
+        h: Math.abs(draft.y1 - draft.y0) / content.h,
+      }
+    : region
+      ? { x: region[0] / 1000, y: region[1] / 1000, w: (region[2] - region[0]) / 1000, h: (region[3] - region[1]) / 1000 }
+      : null;
   const iconBtn = (on: boolean) =>
     cn(
       "flex size-8 items-center justify-center rounded-md text-ink transition-colors duration-200 hover:bg-band",
@@ -250,46 +328,63 @@ export function Digitizer() {
         {/* Canvas */}
         <div
           ref={pz.ref}
-          {...pz.handlers}
+          {...(regionTool ? regionHandlers : pz.handlers)}
           className={cn(
             "absolute inset-0 touch-none select-none overflow-hidden bg-paper",
-            pz.dragging ? "cursor-grabbing" : tool === "pan" ? "cursor-grab" : "cursor-default",
+            regionTool ? "cursor-crosshair" : pz.dragging ? "cursor-grabbing" : tool === "pan" ? "cursor-grab" : "cursor-default",
           )}
           aria-label={`Drawing canvas: ${code}`}
         >
           <div
-            className="absolute left-0 top-0 origin-top-left"
+            className="absolute left-0 top-0 origin-top-left bg-card ring-1 ring-hairline"
             style={{ width: content.w * k, height: content.h * k, transform: `translate(${x}px, ${y}px)` }}
           >
             {source.kind === "upload" ? (
               <img src={source.dataUrl} alt={`Uploaded drawing ${source.name}`} draggable={false} className="absolute inset-0 size-full" />
-            ) : sheet ? (
-              <img src={sheet.href} alt={`${code} drawing`} draggable={false} className="absolute inset-0 size-full" />
             ) : (
-              <div className="absolute inset-0 flex items-center justify-center border border-hairline font-mono text-[11px] text-ink-muted">
-                Loading {code}
-              </div>
+              <SheetImage id={source.id} alt={`${code} original drawing`} />
             )}
             {scan ? (
               <svg viewBox={`0 0 1000 ${content.h}`} className="absolute inset-0 size-full overflow-visible">
-                {focusObj && focusAt
-                  ? scan.objects.map((o, i) => {
-                      const to = center(i);
-                      if (i === focus || !to || !linked.includes(o.tag)) return null;
-                      return (
-                        <line
-                          key={`l${i}`}
-                          x1={focusAt[0]}
-                          y1={focusAt[1]}
-                          x2={to[0]}
-                          y2={to[1]}
-                          stroke="var(--cypress)"
-                          strokeWidth={1.5}
-                          vectorEffect="non-scaling-stroke"
-                        />
-                      );
-                    })
-                  : null}
+                {scan.regions.map((r) => (
+                  <rect
+                    key={r.id}
+                    x={r.x * 1000}
+                    y={r.y * content.h}
+                    width={r.w * 1000}
+                    height={r.h * content.h}
+                    fill="var(--navy)"
+                    fillOpacity={0.025}
+                    stroke="var(--navy)"
+                    strokeOpacity={0.55}
+                    strokeWidth={1}
+                    strokeDasharray="6 4"
+                    vectorEffect="non-scaling-stroke"
+                    pointerEvents="none"
+                  />
+                ))}
+                {scan.connections.map((c, i) => {
+                  const a = tagIndex.get(c.from);
+                  const b = tagIndex.get(c.to);
+                  const from = a === undefined ? null : center(a);
+                  const to = b === undefined ? null : center(b);
+                  if (!from || !to || a === b) return null;
+                  const lit = focusObj !== undefined && (c.from === focusObj.tag || c.to === focusObj.tag);
+                  return (
+                    <line
+                      key={`c${i}`}
+                      x1={from[0]}
+                      y1={from[1]}
+                      x2={to[0]}
+                      y2={to[1]}
+                      stroke="var(--cypress)"
+                      strokeWidth={lit ? 1.5 : 1}
+                      strokeOpacity={lit ? 0.95 : 0.28}
+                      vectorEffect="non-scaling-stroke"
+                      pointerEvents="none"
+                    />
+                  );
+                })}
                 {scan.objects.map((o, i) => {
                   const on = i === selected;
                   const near = i === hovered || (focusObj !== undefined && linked.includes(o.tag));
@@ -302,12 +397,12 @@ export function Digitizer() {
                       width={o.bbox[2] - o.bbox[0]}
                       height={(o.bbox[3] - o.bbox[1]) * ky}
                       fill={tone}
-                      fillOpacity={on ? 0.2 : near ? 0.1 : 0.03}
+                      fillOpacity={on ? 0.16 : near ? 0.08 : 0}
                       stroke={tone}
-                      strokeWidth={on ? 2.25 : 1.5}
+                      strokeWidth={1.5}
                       {...(o.review ? { strokeDasharray: "5 3" } : {})}
                       vectorEffect="non-scaling-stroke"
-                      style={{ pointerEvents: tool === "pan" ? "none" : "all", cursor: "pointer" }}
+                      style={{ pointerEvents: tool === "select" ? "all" : "none", cursor: "pointer" }}
                       onPointerEnter={() => setHovered(i)}
                       onPointerLeave={() => setHovered((h) => (h === i ? null : h))}
                       onClick={() => {
@@ -320,6 +415,49 @@ export function Digitizer() {
                 })}
               </svg>
             ) : null}
+            {scan?.regions.map((r) => (
+              <span
+                key={r.id}
+                className="pointer-events-none absolute translate-x-1 translate-y-1 whitespace-nowrap rounded-sm bg-card/90 px-1 font-mono text-[9px] leading-[1.6] text-navy"
+                style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%` }}
+              >
+                Scanned zone {r.id}
+              </span>
+            ))}
+            {crop ? (
+              <>
+                <div
+                  className="pointer-events-none absolute border-[1.5px] border-dashed border-cypress bg-cypress/5"
+                  style={{ left: `${crop.x * 100}%`, top: `${crop.y * 100}%`, width: `${crop.w * 100}%`, height: `${crop.h * 100}%` }}
+                />
+                {region && !busy ? (
+                  <div
+                    className="absolute flex -translate-x-full items-center gap-1 pt-1.5"
+                    style={{ left: `${(crop.x + crop.w) * 100}%`, top: `${(crop.y + crop.h) * 100}%` }}
+                    onPointerDown={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => void start(region)}
+                      className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md bg-cypress px-3 text-[12.5px] font-medium text-primary-foreground shadow-sm transition-colors duration-200 hover:bg-cypress-hover"
+                    >
+                      Read selected region
+                      <span aria-hidden="true" className="text-[9px]">
+                        ▶
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Clear the selected region"
+                      onClick={() => setRegion(null)}
+                      className="flex size-8 items-center justify-center rounded-md border border-hairline bg-card text-ink shadow-sm transition-colors duration-200 hover:bg-band"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  </div>
+                ) : null}
+              </>
+            ) : null}
             {focusObj ? (
               <span
                 className={cn(
@@ -328,7 +466,7 @@ export function Digitizer() {
                 )}
                 style={{
                   left: `${(focusObj.bbox[0] + focusObj.bbox[2]) / 20}%`,
-                  top: `calc(${focusObj.bbox[1] / 10}% - 5px)`,
+                  top: `calc(${focusObj.bbox[1] / 10}% - 6px)`,
                 }}
               >
                 {focusObj.tag}
@@ -373,12 +511,23 @@ export function Digitizer() {
             </div>
           </div>
           <div className="flex max-w-full items-start gap-2">
-            <div className={cn(CARD, "hidden flex-col items-center gap-0.5 p-1 lg:flex")} role="group" aria-label="Canvas tools">
+            <div className={cn(CARD, "flex flex-col items-center gap-0.5 p-1")} role="group" aria-label="Canvas tools">
               <button type="button" aria-pressed={tool === "select"} aria-label="Select" onClick={() => setTool("select")} className={iconBtn(tool === "select")}>
                 <MousePointer2 className="size-4" />
               </button>
               <button type="button" aria-pressed={tool === "pan"} aria-label="Pan" onClick={() => setTool("pan")} className={iconBtn(tool === "pan")}>
                 <Hand className="size-4" />
+              </button>
+              <button
+                type="button"
+                aria-pressed={tool === "region"}
+                aria-label="Scan region"
+                title={canRegion ? "Scan region: drag a box over the drawing" : "Scan region works on the 12 OPEN100 sheets"}
+                disabled={!canRegion}
+                onClick={() => setTool("region")}
+                className={cn(iconBtn(tool === "region"), "disabled:opacity-40")}
+              >
+                <SquareDashedMousePointer className="size-4" />
               </button>
               <button type="button" aria-label="Zoom in" onClick={() => pz.zoomBy(1.25)} className={iconBtn(false)}>
                 <Plus className="size-4" />
@@ -392,7 +541,11 @@ export function Digitizer() {
               {scan ? (
                 <>
                   <span>
-                    Tiles read <b className="font-medium text-ink">{scan.tilesRead ?? 1}</b>
+                    <b className={cn("font-medium", model === "26b" ? "text-navy" : "text-cypress")}>{active.label}</b>
+                  </span>
+                  <span>
+                    {scan.mode === "region" ? "Region read" : "Tiles read"}{" "}
+                    <b className="font-medium text-ink">{scan.tilesRead ?? 1}</b>
                   </span>
                   <span>
                     Tags <b className="font-medium text-ink">{scan.objects.length}</b>
@@ -411,7 +564,10 @@ export function Digitizer() {
                   <span>{run?.live ? `live${scan.latency === null ? "" : ` · ${scan.latency.toFixed(1)} s`}` : "saved read"}</span>
                 </>
               ) : (
-                <span>Not read yet. Press {source.kind === "upload" ? "Analyze uploaded P&ID" : "Read sheet"}.</span>
+                <span>
+                  Not read by {active.label} yet. Press {source.kind === "upload" ? "Analyze uploaded P&ID" : "Read sheet"}
+                  {canRegion ? ", or drag a box with the Scan region tool" : ""}.
+                </span>
               )}
             </p>
           </div>
@@ -422,11 +578,11 @@ export function Digitizer() {
           <div className={cn(CARD, "flex max-w-full flex-wrap items-center gap-x-4 gap-y-2 px-2 py-2 pr-4")}>
             <button
               type="button"
-              onClick={() => void start()}
+              onClick={() => void start(region)}
               disabled={busy}
               className="inline-flex h-9 items-center gap-1.5 rounded-md bg-cypress px-4 text-[13px] font-medium text-primary-foreground transition-colors duration-200 hover:bg-cypress-hover disabled:opacity-60"
             >
-              {busy ? "Reading" : source.kind === "upload" ? "Analyze uploaded P&ID" : "Read sheet"}
+              {busy ? "Reading" : region ? "Read selected region" : source.kind === "upload" ? "Analyze uploaded P&ID" : "Read sheet"}
               <span aria-hidden="true" className="text-[9px]">
                 ▶
               </span>
@@ -478,7 +634,7 @@ export function Digitizer() {
                   )}
                 >
                   <img
-                    src={KNOWN.has(s.id) ? `/images/sheets/s${s.id}.svg` : `${API_BASE}/api/sheet/${s.id}/svg`}
+                    src={sheetImageUrl(s.id)}
                     alt=""
                     width={84}
                     height={56}
@@ -565,8 +721,8 @@ export function Digitizer() {
         <div ref={listRef} className="relative max-h-[52dvh] min-h-[160px] flex-1 overflow-y-auto lg:max-h-none lg:basis-0">
           {!scan ? (
             <p className="px-4 py-6 text-[13.5px] leading-relaxed text-ink-muted">
-              Nothing read on this drawing yet. Run it to list every tag CAI-1-E4B finds, with its class, neighbours
-              and DEXPI XML.
+              Nothing read on this drawing by {active.label} yet. Run it to list every tag it finds, with its class,
+              neighbours and DEXPI XML.
             </p>
           ) : tab === "topology" ? (
             scan.objects.length === 0 ? (

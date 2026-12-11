@@ -19,6 +19,11 @@ export function usePanZoom(content: { w: number; h: number }, pad: (width: numbe
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const drag = useRef({ active: false, travelled: 0 });
   const [dragging, setDragging] = useState(false);
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const anim = useRef(0);
+  const stop = useCallback(() => cancelAnimationFrame(anim.current), []);
+  useEffect(() => stop, [stop]);
 
   const area = useCallback(() => {
     const el = ref.current;
@@ -32,10 +37,48 @@ export function usePanZoom(content: { w: number; h: number }, pad: (width: numbe
     const a = area();
     if (!a) return;
     const k = Math.min(a.w / content.w, a.h / content.h);
+    stop();
     fitRef.current = k;
     setFitK(k);
     setView({ k, x: a.l + (a.w - content.w * k) / 2, y: a.t + (a.h - content.h * k) / 2 });
-  }, [area, content.w, content.h]);
+  }, [area, stop, content.w, content.h]);
+
+  /** Glides to a view; jumps for visitors who asked for reduced motion. */
+  const glide = useCallback(
+    (to: View) => {
+      stop();
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        setView(to);
+        return;
+      }
+      const from = viewRef.current;
+      const t0 = performance.now();
+      const step = (t: number) => {
+        const p = Math.min(1, (t - t0) / 750);
+        const e = 1 - Math.pow(1 - p, 3);
+        setView({ k: from.k + (to.k - from.k) * e, x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e });
+        if (p < 1) anim.current = requestAnimationFrame(step);
+      };
+      anim.current = requestAnimationFrame(step);
+    },
+    [stop],
+  );
+
+  /** Pans and zooms onto a rectangle of the drawing: `factor` times the fit zoom, less if the rectangle needs room. */
+  const focusRect = useCallback(
+    (rect: { x: number; y: number; w: number; h: number }, factor: number) => {
+      const a = area();
+      if (!a) return;
+      const fitScale = Math.min(a.w / content.w, a.h / content.h);
+      const k = clamp(
+        Math.min(fitScale * factor, (a.w * 0.7) / Math.max(1, rect.w), (a.h * 0.7) / Math.max(1, rect.h)),
+        fitScale,
+        fitScale * 16,
+      );
+      glide({ k, x: a.l + a.w / 2 - (rect.x + rect.w / 2) * k, y: a.t + a.h / 2 - (rect.y + rect.h / 2) * k });
+    },
+    [area, glide, content.w, content.h],
+  );
 
   useLayoutEffect(fit, [fit]);
   useEffect(() => {
@@ -55,12 +98,13 @@ export function usePanZoom(content: { w: number; h: number }, pad: (width: numbe
 
   // Zoom keeps the point under the cursor (or between two fingers) where it is.
   const zoomAt = useCallback((px: number, py: number, factor: number) => {
+    stop();
     setView((v) => {
       const k = clamp(v.k * factor, fitRef.current * 0.5, fitRef.current * 16);
       const r = k / v.k;
       return { k, x: px - (px - v.x) * r, y: py - (py - v.y) * r };
     });
-  }, []);
+  }, [stop]);
 
   const zoomBy = useCallback(
     (factor: number) => {
@@ -86,6 +130,7 @@ export function usePanZoom(content: { w: number; h: number }, pad: (width: numbe
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
+    stop();
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.current.size === 1) drag.current = { active: false, travelled: 0 };
   };
@@ -132,6 +177,7 @@ export function usePanZoom(content: { w: number; h: number }, pad: (width: numbe
     view,
     percent: Math.round((view.k / fitK) * 100),
     fit,
+    focusRect,
     zoomBy,
     dragging,
     /** True when the press that just ended was a drag, so the click that follows is ignored. */

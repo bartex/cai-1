@@ -57,14 +57,53 @@ describe("Plant graph answers", () => {
   });
 });
 
+describe("Tag positions and scanned zones", () => {
+  it("keeps where each located tag sits and which sheets the answer matched", () => {
+    const r = normalizeGraph({
+      trace: [{ tool: "find_connected_valves", arguments: { sheet_id: "0", tag: "PT-14087" }, result: { valves: [{ tag: "MSIV-1402", hops: 7 }] } }],
+      final_parsed: { abstain: false, answer: "MSIV-1402", tags: ["MSIV-1402"], count: 1 },
+      matched_sheets: ["0"],
+      tag_locations: [
+        { sheet_id: "0", sheet_code: "OPEN100-S00", tag: "PT-14087", symbol_class: "instrumentation", bbox_1000: [359, 223, 374, 245] },
+        { sheet_id: "0", tag: "MSIV-1402", symbol_class: "valve", bbox_1000: [490, 259, 499, 280] },
+        { sheet_id: "0", tag: "BROKEN", bbox_1000: [1, 2] },
+      ],
+    });
+    expect(r.sheetIds).toEqual(["0"]);
+    expect(r.locations).toEqual([
+      { sheetId: "0", tag: "PT-14087", symbolClass: "instrumentation", bbox: [359, 223, 374, 245] },
+      { sheetId: "0", tag: "MSIV-1402", symbolClass: "valve", bbox: [490, 259, 499, 280] },
+    ]);
+    expect(r.turns[0]?.tags).toEqual(["PT-14087", "MSIV-1402"]);
+    expect(r.turns[0]?.sheetId).toBe("0");
+  });
+
+  it("lists matched sheets before other sheets the tools touched", () => {
+    const r = normalizeGraph(SAMPLE_TRAP);
+    expect(r.sheetIds).toEqual(["0", "2"]);
+    expect(r.locations.map((l) => l.sheetId)).toEqual(["0", "2"]);
+  });
+
+  it("reads the zones a sheet or region read inspected", () => {
+    const region = parseScan({
+      mode: "region",
+      scanned_regions: [{ tile_id: "R1", placement: { x: 0.3, y: 0.15, w: 0.22, h: 0.25 }, object_count: 0 }, { tile_id: "T9", placement: null }],
+      objects: [],
+    });
+    expect(region.mode).toBe("region");
+    expect(region.regions).toEqual([{ id: "R1", x: 0.3, y: 0.15, w: 0.22, h: 0.25 }]);
+    expect(parseScan(SAMPLE_SHEET7).regions.map((z) => z.id)).toEqual(["T1", "T2"]);
+  });
+});
+
 describe("Sheet reads", () => {
   const scan = parseScan(SAMPLE_SHEET7);
 
   it("keeps full-sheet boxes, tiles and review flags", () => {
     expect(scan.askExpert).toBe(false);
-    expect(scan.tilesRead).toBe(3);
-    expect(scan.objects).toHaveLength(14);
-    expect(scan.objects[0]).toEqual({ tag: "TE-210207A", symbolClass: "instrumentation", bbox: [262, 443, 277, 465], tile: "T1", review: false });
+    expect(scan.tilesRead).toBe(2);
+    expect(scan.objects).toHaveLength(11);
+    expect(scan.objects[0]).toEqual({ tag: "TE-210207A", symbolClass: "instrumentation", bbox: [262, 443, 278, 465], tile: "T1", review: false });
     expect(scan.objects.filter((o) => o.review)).toHaveLength(scan.reviewCount);
     expect(parseScan({ ask_expert: true, objects: [{ tag: "", bbox: [] }] })).toMatchObject({ askExpert: true, objects: [] });
   });

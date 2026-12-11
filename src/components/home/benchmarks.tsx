@@ -1,29 +1,33 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Reveal, Section, SectionHead } from "./primitives";
+import { Reveal, Rich, Section, SectionHead } from "./primitives";
 
 const FIGURES = [
   {
     src: "/charts/cai1_gate2_progression.png",
     label: "Figure 01",
-    title: "Gate 2 Plant-Graph Progression",
+    title: "Gate 2 OPEN100 progression",
+    note: "`30.4% → 84.4%` E4B · `52.6% → 84.4%` 26B · std `0.0%`",
     alt: "Line charts of Gate 2 task accuracy by stage: CAI-1-E4B rises from 30.4 to 84.4 and CAI-1-26B-A4B from 52.6 to 84.4",
   },
   {
     src: "/charts/cai1_drawings_and_rca.png",
     label: "Figure 02",
-    title: "Unseen Drawings & Alarm Flood RCA",
+    title: "Gate 1B drawings and Gate 5 alarm flood RCA",
+    note: "BBox `62.2%` / `72.4%` · Tag `46.9%` / `64.5%` · Edge `24.1%` / `26.7%` · RCA `90.0%` E4B vs `30.0%` 26B",
     alt: "Chart of held-out OPEN100 drawing scores and Gate 5 alarm-flood root cause accuracy for both CAI-1 models",
   },
   {
     src: "/charts/cai1_zero_shot_transfer.png",
     label: "Figure 03",
-    title: "Zero-Shot Transfer (MMMU & Native Voice)",
+    title: "Zero-shot MMMU-Engineering and native audio",
+    note: "n=106: `40.6% → 47.2%` E4B · `41.5% → 52.8%` 26B · audio `6.3% → 50.0%`",
     alt: "Chart of zero-shot transfer results on MMMU-Engineering and native voice questions",
   },
   {
     src: "/charts/cai1_judges_and_safety.png",
     label: "Figure 04",
-    title: "Blind Pairwise Judges & Safety Retention",
+    title: "Blind Nebius LLM-as-a-Judge and safety",
+    note: "`513` verdicts: `96.1%` / `91.0%` win-or-tie · `100%` DCS · `100%` safe abstention · Gate 4 retention",
     alt: "Chart of blind pairwise judge verdicts and safety retention",
   },
 ] as const;
@@ -58,14 +62,14 @@ function Lightbox({
 
   if (!fig) return null;
   const control =
-    "inline-flex h-10 items-center justify-center rounded-full bg-card/90 px-4 font-mono text-[12px] text-ink ring-1 ring-hairline backdrop-blur-xl transition-all duration-300 hover:-translate-y-0.5 hover:bg-card motion-reduce:hover:translate-y-0";
+    "inline-flex h-10 items-center justify-center rounded-full border border-hairline bg-card px-4 font-mono text-[12px] text-ink transition-colors duration-200 hover:bg-band";
 
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={`${fig.label} · ${fig.title}`}
-      className="fixed inset-0 z-[70] flex cursor-zoom-out flex-col items-center justify-center gap-4 bg-ink/80 p-3 backdrop-blur-md sm:p-8"
+      className="fixed inset-0 z-[70] flex cursor-zoom-out flex-col items-center justify-center gap-4 bg-band/95 p-3 sm:p-8"
       onClick={onClose}
     >
       <img
@@ -74,13 +78,13 @@ function Lightbox({
         width={1500}
         height={690}
         onClick={(e) => e.stopPropagation()}
-        className="h-auto max-h-[80vh] w-auto max-w-full cursor-default rounded-2xl bg-cream shadow-lift"
+        className="h-auto max-h-[80vh] w-auto max-w-full cursor-default rounded-xl border border-hairline bg-card shadow-lift"
       />
       <div
         className="flex w-full max-w-[1500px] cursor-default flex-wrap items-center justify-between gap-3"
         onClick={(e) => e.stopPropagation()}
       >
-        <p className="min-w-0 font-mono text-[12px] text-primary-foreground">
+        <p className="min-w-0 font-mono text-[12px] text-ink">
           {fig.label} · {fig.title}
         </p>
         <div className="flex gap-2">
@@ -112,11 +116,11 @@ export function Benchmarks() {
   }, []);
 
   return (
-    <Section id="benchmarks" wash="cypress">
+    <Section id="benchmarks">
       <SectionHead
-        eyebrow="04 · BENCHMARKS"
-        title="Held out, every one."
-        note="Every benchmark is held out: PID2Graph OPEN100 (CC BY-SA 4.0) and MMMU never entered training. Click a figure to inspect it full size."
+        eyebrow="04 · AUDITED BENCHMARKS"
+        title="Frozen 3-seed results."
+        body="Every score below comes from our frozen v2 evaluation runs across seeds 42, 43, and 44 with zero OPEN100 or MMMU overlap in training. General capabilities on Gate 4 hold flat (`93.3% → 93.3%` on E4B; `97.5% → 96.7%` on 26B)."
       />
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 md:grid-cols-2">
         {FIGURES.map((fig, i) => (
@@ -129,7 +133,7 @@ export function Benchmarks() {
                   setOpen(i);
                 }}
                 aria-label={`Zoom ${fig.label}: ${fig.title}`}
-                className="block w-full cursor-zoom-in rounded-2xl bg-cream p-3 shadow-soft ring-1 ring-hairline transition-all duration-500 hover:-translate-y-1 hover:shadow-lift focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cypress motion-reduce:hover:translate-y-0"
+                className="block w-full cursor-zoom-in rounded-xl border border-hairline bg-card p-3 shadow-soft transition-shadow duration-300 hover:shadow-lift focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cypress"
               >
                 <img
                   src={fig.src}
@@ -138,14 +142,19 @@ export function Benchmarks() {
                   height={690}
                   loading="lazy"
                   decoding="async"
-                  className="h-auto w-full rounded-xl"
+                  className="h-auto w-full rounded-md"
                 />
               </button>
-              <figcaption className="mt-3 flex items-baseline gap-2.5 px-1 text-[13.5px] text-ink">
-                <span className="shrink-0 font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-cypress">
-                  {fig.label}
-                </span>
-                <span className="min-w-0 font-medium">{fig.title}</span>
+              <figcaption className="mt-3 px-1">
+                <p className="flex items-baseline gap-2.5 text-[14px] text-ink">
+                  <span className="shrink-0 font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-cypress">
+                    {fig.label}
+                  </span>
+                  <span className="min-w-0 font-medium">{fig.title}</span>
+                </p>
+                <p className="mt-1 text-[12.5px] leading-relaxed text-ink-muted">
+                  <Rich>{fig.note}</Rich>
+                </p>
               </figcaption>
             </figure>
           </Reveal>

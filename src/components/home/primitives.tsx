@@ -25,7 +25,7 @@ export function Eyebrow({ children, className }: { children: ReactNode; classNam
   return (
     <p
       className={cn(
-        "font-mono text-[11px] font-medium uppercase tracking-[0.2em] tabular-nums text-ink-muted",
+        "font-mono text-[11px] font-medium uppercase tracking-[0.18em] tabular-nums text-ink-muted",
         className,
       )}
     >
@@ -74,50 +74,60 @@ export function Reveal({
   );
 }
 
-/** Floating white card: soft hairline ring and layered diffused shadow. */
-export const SURFACE = "rounded-2xl bg-card shadow-soft ring-1 ring-hairline";
+/** Floating white card: crisp hairline and one soft shadow. */
+export const SURFACE = "rounded-xl border border-hairline bg-card shadow-soft";
 
-export function Section({
-  id,
-  wash,
-  children,
-}: {
-  id?: string;
-  wash?: "cypress" | "navy";
-  children: ReactNode;
-}) {
+export function Section({ id, children }: { id?: string; children: ReactNode }) {
   return (
-    <section {...(id ? { id } : {})} className="relative scroll-mt-[60px]">
-      {wash ? (
-        <div
-          aria-hidden="true"
-          className={cn("pointer-events-none absolute inset-0", wash === "cypress" ? "wash-cypress" : "wash-navy")}
-        />
-      ) : null}
-      <div className="relative mx-auto max-w-[1440px] px-5 py-24 lg:px-12">{children}</div>
+    <section {...(id ? { id } : {})} className="scroll-mt-[60px] border-t border-hairline">
+      <div className="mx-auto max-w-[1440px] px-5 py-20 lg:px-12 lg:py-24">{children}</div>
     </section>
   );
 }
 
-export function SectionHead({
-  eyebrow,
-  title,
-  note,
-}: {
-  eyebrow: string;
-  title: string;
-  note?: string;
-}) {
+/** Numbered eyebrow, heading and one plain paragraph. Copy keeps its tags in `backticks`. */
+export function SectionHead({ eyebrow, title, body }: { eyebrow: string; title: string; body?: string }) {
+  const [no, ...rest] = eyebrow.split(" · ");
   return (
-    <Reveal className="mb-10 grid items-end gap-6 lg:mb-14 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] lg:gap-12">
-      <div className="min-w-0">
-        <Eyebrow>{eyebrow}</Eyebrow>
-        <h2 className="mt-4 max-w-4xl text-[clamp(2rem,4vw,3.25rem)] font-bold leading-[1.04] tracking-[-0.035em] text-ink">
-          {title}
-        </h2>
-      </div>
-      {note ? <p className="text-sm leading-relaxed text-ink-muted lg:pb-1.5">{note}</p> : null}
+    <Reveal className="mb-10">
+      <Eyebrow>
+        <span className="text-cypress">{no}</span>
+        {rest.length > 0 ? ` · ${rest.join(" · ")}` : null}
+      </Eyebrow>
+      <h2 className="mt-4 max-w-3xl text-[clamp(1.9rem,3.4vw,2.6rem)] font-bold leading-[1.08] tracking-[-0.03em] text-ink">
+        {title}
+      </h2>
+      {body ? (
+        <p className="mt-4 max-w-[640px] text-[15.5px] leading-[1.65] text-ink-muted">
+          <Rich>{body}</Rich>
+        </p>
+      ) : null}
     </Reveal>
+  );
+}
+
+export type Metric = { value: string; label: string; note: string };
+
+/** Three ruled numbers under a section. */
+export function Metrics({ items }: { items: Metric[] }) {
+  return (
+    <dl className="mt-8 grid grid-cols-[minmax(0,1fr)] border-t border-rule md:grid-cols-3">
+      {items.map((m, i) => (
+        <div
+          key={m.label}
+          className={cn(
+            "flex flex-col border-b border-hairline py-5 md:border-b-0 md:px-6",
+            i === 0 ? "md:pl-0" : "md:border-l md:border-hairline",
+          )}
+        >
+          <dt className="order-2 mt-3 text-[14px] font-medium text-ink">{m.label}</dt>
+          <dd className="order-1 font-mono text-[clamp(1.4rem,2.2vw,1.75rem)] font-medium leading-none tracking-[-0.02em] tabular-nums text-ink">
+            {m.value}
+          </dd>
+          <dd className="order-3 mt-1 font-mono text-[11px] leading-relaxed text-ink-muted">{m.note}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 

@@ -1,16 +1,16 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { SiteHeader } from "@/components/site-header";
 import { Hero } from "@/components/home/hero";
-import { Story } from "@/components/home/story";
-import { Models } from "@/components/home/models";
-import { Safety } from "@/components/home/safety";
+import { Xray } from "@/components/home/xray";
+import { Agent } from "@/components/home/agent";
+import { Voice } from "@/components/home/voice";
 import { Benchmarks } from "@/components/home/benchmarks";
-import { Method } from "@/components/home/method";
-import { Platforms, Reproduce, SiteFooter, StudioPortal } from "@/components/home/closing";
+import { Models } from "@/components/home/models";
+import { SiteFooter, Stack } from "@/components/home/stack";
 
 const TITLE = "CAI-1 - Industrial vision that never guesses";
 const DESCRIPTION =
-  "Open-weights models for grounded P&ID digitization, 12-sheet plant-graph reasoning, and verified safety abstention. Two Gemma 4 models, Apache 2.0.";
+  "CAI-1 reads P&ID drawings, queries a 12-sheet plant graph through read-only tools, and abstains when the drawing does not say. Two open Gemma 4 fine-tunes, Apache 2.0.";
 
 // The home route ships no og:image, so serve-time hosting can inject the
 // project's social preview (explicit og:image or latest screenshot).
@@ -34,16 +34,12 @@ function Index() {
       <SiteHeader />
       <main>
         <Hero />
-        <Story />
-        <Models />
-        <Safety />
+        <Xray />
+        <Agent />
+        <Voice />
         <Benchmarks />
-        <Method />
-        <div className="py-6">
-          <StudioPortal />
-        </div>
-        <Reproduce />
-        <Platforms />
+        <Models />
+        <Stack />
       </main>
       <SiteFooter />
     </div>

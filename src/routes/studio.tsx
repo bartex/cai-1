@@ -1,13 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { SiteHeader } from "@/components/site-header";
-import { SiteFooter } from "@/components/home/closing";
-import { Workbench } from "@/components/studio/workbench";
+import { Digitizer } from "@/components/studio/digitizer";
+import { AgentDesk } from "@/components/studio/agent-desk";
 
-const TITLE = "CAI-1 Live Studio - try the models on held-out P&IDs";
+const TITLE = "CAI-1 Live Studio - read a P&ID sheet, question the plant graph";
 const DESCRIPTION =
-  "The CAI-1 live workbench: scan held-out P&ID crops, query the plant graph with read-only tools, test safety traps and ask by voice.";
+  "The CAI-1 live workbench: read full OPEN100 P&ID sheets or your own drawing into DEXPI XML, and ask the 12-sheet plant graph by text or voice.";
 
 export const Route = createFileRoute("/studio")({
+  validateSearch: (search: Record<string, unknown>): { mode?: "agent" } =>
+    search["mode"] === "agent" ? { mode: "agent" } : {},
   head: () => ({
     meta: [
       { title: TITLE },
@@ -21,42 +23,16 @@ export const Route = createFileRoute("/studio")({
   component: Studio,
 });
 
-const METRICS = [
-  ["84.4%", "Gate 2"],
-  ["90.0%", "Gate 5 RCA"],
-  ["52.8%", "MMMU-Eng"],
-  ["0.0%", "false-confident"],
-] as const;
-
 function Studio() {
+  const { mode } = Route.useSearch();
+  const agent = mode === "agent";
   return (
-    <div className="studio-scope flex min-h-screen flex-col bg-background">
-      <SiteHeader variant="studio" />
-      <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 lg:px-12 lg:py-8">
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-x-8 gap-y-4">
-          <div className="min-w-0">
-            <p className="font-mono text-[10.5px] font-medium uppercase tracking-[0.2em] text-cypress-tint">
-              L4 SPLIT WORKBENCH · LIVE ON MODAL L40S
-            </p>
-            <h1 className="mt-2 text-[clamp(1.25rem,2vw,1.6rem)] font-bold leading-tight tracking-[-0.02em] text-ink">
-              CAI-1 reads P&amp;ID drawings and answers plant-graph questions.
-            </h1>
-          </div>
-          <dl className="flex flex-wrap gap-2">
-            {METRICS.map(([value, label]) => (
-              <div
-                key={label}
-                className="flex items-baseline gap-2 rounded-full bg-card px-3.5 py-1.5 ring-1 ring-hairline"
-              >
-                <dt className="order-2 text-[11.5px] text-ink-muted">{label}</dt>
-                <dd className="font-mono text-[12.5px] font-medium tabular-nums text-ink">{value}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-        <Workbench />
+    <div className="flex h-dvh flex-col bg-band text-ink">
+      <SiteHeader variant="studio" mode={agent ? "agent" : "digitizer"} />
+      <main className="relative min-h-0 flex-1 overflow-y-auto lg:overflow-hidden">
+        <h1 className="sr-only">CAI-1 Live Studio: {agent ? "Plant Graph and Voice Agent" : "P&ID Digitizer"}</h1>
+        {agent ? <AgentDesk /> : <Digitizer />}
       </main>
-      <SiteFooter />
     </div>
   );
 }

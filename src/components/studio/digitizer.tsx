@@ -1,27 +1,40 @@
-import { Hand, Minus, MousePointer2, Plus, SquareDashedMousePointer, X } from "lucide-react";
+import { ChevronDown, Hand, Minus, MousePointer2, Plus, SquareDashedMousePointer, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent } from "react";
 import { cn } from "@/lib/utils";
 import { markGpuReady, useGpuStatus } from "@/lib/gpu-status";
 import { SheetImage } from "@/components/sheet-view";
 import { XmlView } from "@/components/xml-view";
+import { InfoButton } from "@/components/info";
+import { Connector, type Rect } from "./connector";
 import {
   ApiError,
+  CLASS_COLOR,
+  CLASS_KINDS,
   CLASS_LABEL,
+  CLASS_PLURAL,
+  REVIEW_COLOR,
+  boxColor,
   FALLBACK_SHEETS,
   MODELS,
+  OPEN100_CREDIT,
   classKind,
   downloadBlob,
   getJson,
+  mergeScans,
+  modelLabel,
   neighbours,
   parseScan,
   parseSheets,
   postJson,
+  splitCrop,
   sheetImageUrl,
   xmlBlockFor,
   xmlLines,
   type Box,
   type ClassKind,
   type ModelKey,
+  type PidObject,
+  type ScanRegion,
   type ScanResult,
   type SheetInfo,
 } from "./api";
@@ -37,20 +50,49 @@ type Tab = "topology" | "xml" | "json";
 const CARD = "pointer-events-auto rounded-lg border border-hairline bg-card shadow-sm";
 const TIMEOUT_MS = 240_000;
 const MAX_SIDE = 2000;
-const CLASS_DOT: Record<ClassKind, string> = {
-  instrument: "bg-navy",
-  valve: "bg-cypress",
-  equipment: "bg-ink",
-  offpage: "bg-ink-muted",
-};
-const LEGEND: [ClassKind, string][] = [
-  ["instrument", "Instruments"],
-  ["valve", "Valves"],
-  ["equipment", "Equipment"],
-  ["offpage", "Off-page"],
-];
 type Draft = { x0: number; y0: number; x1: number; y1: number };
-type Tool = "select" | "pan" | "region";
+type Tool = "select" | "pan" | "crop";
+type Filter = "all" | ClassKind | "review";
+type Zone = { x: number; y: number; w: number; h: number };
+const WHOLE: Zone[] = [{ x: 0, y: 0, w: 1, h: 1 }];
+const zoneOf = (b: Box): Zone => ({ x: b[0] / 1000, y: b[1] / 1000, w: (b[2] - b[0]) / 1000, h: (b[3] - b[1]) / 1000 });
+const matches = (o: PidObject, filter: Filter) =>
+  filter === "all" || (filter === "review" ? o.review : classKind(o.symbolClass) === filter);
+const STATUS_DOT = { verified: "bg-cypress", review: "bg-amber", abstain: "bg-slate" } as const;
+const BRACKET = "bracket-pulse absolute size-3.5 border-cypress";
+
+/** Optical scan over the zones being read: the rest of the sheet dims, a line sweeps each zone. */
+function ScanOverlay({ zones }: { zones: Zone[] }) {
+  return (
+    <div className="pointer-events-none absolute inset-0" aria-hidden="true">
+      <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="absolute inset-0 size-full">
+        <defs>
+          <mask id="scan-veil">
+            <rect width={1000} height={1000} fill="white" />
+            {zones.map((z, i) => (
+              <rect key={i} x={z.x * 1000} y={z.y * 1000} width={z.w * 1000} height={z.h * 1000} fill="black" />
+            ))}
+          </mask>
+        </defs>
+        <rect width={1000} height={1000} fill="var(--paper)" opacity={0.15} mask="url(#scan-veil)" />
+      </svg>
+      {zones.map((z, i) => (
+        <div
+          key={i}
+          className="absolute"
+          style={{ left: `${z.x * 100}%`, top: `${z.y * 100}%`, width: `${z.w * 100}%`, height: `${z.h * 100}%` }}
+        >
+          <span className="scan-sweep absolute inset-x-0 h-0.5 bg-cypress" />
+          <span className={cn(BRACKET, "left-0 top-0 border-l-2 border-t-2")} />
+          <span className={cn(BRACKET, "right-0 top-0 border-r-2 border-t-2")} />
+          <span className={cn(BRACKET, "bottom-0 left-0 border-b-2 border-l-2")} />
+          <span className={cn(BRACKET, "bottom-0 right-0 border-b-2 border-r-2")} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 /** Loads a PNG or JPG, scales it down if it is very large, and returns it on a white ground. */
@@ -91,18 +133,25 @@ export function Digitizer({ model }: { model: ModelKey }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [region, setRegion] = useState<Box | null>(null);
   const drawing = useRef(false);
-  const [selected, setSelected] = useState<number | null>(0);
+  const [selected, setSelected] = useState<number | null>(null);
   const [hovered, setHovered] = useState<number | null>(null);
+  const [filter, setFilter] = useState<Filter>("all");
   const [tab, setTab] = useState<Tab>("topology");
   const [tool, setTool] = useState<Tool>("select");
+  const [space, setSpace] = useState(false);
   const [running, setRunning] = useState<number | null>(null);
+  const [zones, setZones] = useState<Zone[]>(WHOLE);
+  const [part, setPart] = useState<[number, number] | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [dropping, setDropping] = useState(false);
+  const [summaryOpen, setSummaryOpen] = useState(false);
   const abort = useRef<AbortController | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const topRef = useRef<HTMLDivElement>(null);
+  const bottomRef = useRef<HTMLDivElement>(null);
 
   // The live sheet list replaces the saved one when the service answers.
   useEffect(() => {
@@ -123,27 +172,82 @@ export function Digitizer({ model }: { model: ModelKey }) {
     return () => window.clearInterval(id);
   }, [running]);
 
+  // Space held is a temporary Hand; Escape goes back to Select.
+  useEffect(() => {
+    const busyWith = (t: EventTarget | null) =>
+      t instanceof HTMLElement && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT", "BUTTON", "A"].includes(t.tagName));
+    const down = (e: KeyboardEvent) => {
+      if (e.code === "Space" && !busyWith(e.target)) {
+        e.preventDefault();
+        setSpace(true);
+      }
+      if (e.key === "Escape") {
+        setTool("select");
+        setDraft(null);
+        setRegion(null);
+        drawing.current = false;
+      }
+    };
+    const up = (e: KeyboardEvent) => {
+      if (e.code === "Space") setSpace(false);
+    };
+    const blur = () => setSpace(false);
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    window.addEventListener("blur", blur);
+    return () => {
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+      window.removeEventListener("blur", blur);
+    };
+  }, []);
+
   const info = source.kind === "sheet" ? (sheets.find((s) => s.id === source.id) ?? null) : null;
   const key = `${model}:${source.kind === "sheet" ? source.id : "upload"}`;
   const run = runs[key];
   const active = MODELS[model];
   const scan = run?.scan;
   const busy = running !== null;
+  const canRegion = source.kind === "sheet";
+  const hand = space || tool === "pan";
+  const cropping = tool === "crop" && !space && canRegion && !busy;
+  const selecting = !hand && tool === "select";
 
   const content = useMemo(() => {
     const ratio = source.kind === "upload" ? source.h / source.w : info ? info.height / info.width : 0.667;
     return { w: 1000, h: 1000 * ratio };
   }, [source, info]);
-  const pz = usePanZoom(content, (width) =>
-    width >= 900 ? { l: 76, r: 372, t: 116, b: 200 } : { l: 12, r: 12, t: 104, b: 176 },
+  // Fit centres the drawing in the free area between the tool strip, the inspector and the two card stacks.
+  const pz = usePanZoom(
+    content,
+    (width) => {
+      const t = (topRef.current?.offsetHeight ?? 110) + 24;
+      const b = (bottomRef.current?.offsetHeight ?? 190) + 24;
+      return width >= 1024 ? { l: 64, r: 364, t, b } : width >= 640 ? { l: 64, r: 12, t, b } : { l: 12, r: 12, t, b };
+    },
+    hand,
   );
   const ky = content.h / 1000; // boxes arrive in a 0 to 1000 grid on both axes
 
   const lines = useMemo(() => (scan ? xmlLines(scan.dexpiXml) : []), [scan]);
   const blocks = useMemo(() => (scan ? scan.objects.map((o) => xmlBlockFor(lines, o.bbox)) : []), [scan, lines]);
+  const objects = scan?.objects ?? [];
   const focus = hovered ?? selected;
-  const focusObj = focus === null ? undefined : scan?.objects[focus];
+  const focusObj = focus === null ? undefined : objects[focus];
   const linked = focusObj && scan ? neighbours(focusObj.tag, scan.connections) : [];
+  const selectedObj = selected === null ? undefined : objects[selected];
+  const selectedLinks = selectedObj && scan ? neighbours(selectedObj.tag, scan.connections) : [];
+  const tagIndex = new Map<string, number>();
+  objects.forEach((o, i) => {
+    if (!tagIndex.has(o.tag)) tagIndex.set(o.tag, i);
+  });
+  const rectOf = (o: PidObject): Rect => ({ x: o.bbox[0], y: o.bbox[1] * ky, w: o.bbox[2] - o.bbox[0], h: (o.bbox[3] - o.bbox[1]) * ky });
+  const filters: [Filter, string, number][] = [
+    ["all", "All", objects.length],
+    ...CLASS_KINDS.map((kind): [Filter, string, number] => [kind, CLASS_PLURAL[kind], objects.filter((o) => classKind(o.symbolClass) === kind).length]),
+  ];
+  const reviewCount = objects.filter((o) => o.review).length;
+  if (reviewCount > 0) filters.push(["review", "Review", reviewCount]);
 
   const pick = (next: Source) => {
     if (busy) return;
@@ -152,8 +256,9 @@ export function Digitizer({ model }: { model: ModelKey }) {
     setHovered(null);
     setDraft(null);
     setRegion(null);
-    const k = `${model}:${next.kind === "sheet" ? next.id : "upload"}`;
-    setSelected((runs[k]?.scan.objects.length ?? 0) > 0 ? 0 : null);
+    setFilter("all");
+    if (next.kind === "upload") setTool((t) => (t === "crop" ? "select" : t));
+    setSelected(null);
   };
   // Another model has its own reads, so the selection starts over.
   const lastModel = useRef(model);
@@ -162,6 +267,7 @@ export function Digitizer({ model }: { model: ModelKey }) {
     lastModel.current = model;
     setSelected(null);
     setHovered(null);
+    setFilter("all");
   }, [model]);
 
   const select = (i: number, scroll: boolean) => {
@@ -169,6 +275,16 @@ export function Digitizer({ model }: { model: ModelKey }) {
     if (!scroll) return;
     const row = listRef.current?.querySelector<HTMLElement>(`[data-row="${i}"]`);
     if (row && listRef.current) listRef.current.scrollTo({ top: Math.max(0, row.offsetTop - 60), behavior: "smooth" });
+  };
+  /** Selects a connected tag and brings its box to the middle of the canvas. */
+  const jumpTo = (tag: string) => {
+    const i = tagIndex.get(tag);
+    const o = i === undefined ? undefined : objects[i];
+    if (i === undefined || !o) return;
+    if (!matches(o, filter)) setFilter("all");
+    select(i, true);
+    const r = rectOf(o);
+    pz.panTo(r.x + r.w / 2, r.y + r.h / 2);
   };
 
   const addFile = async (file: File | undefined) => {
@@ -189,6 +305,8 @@ export function Digitizer({ model }: { model: ModelKey }) {
       setDraft(null);
       setRegion(null);
       setSource(next);
+      setTool((t) => (t === "crop" ? "select" : t));
+      setFilter("all");
       setSelected(null);
       setHovered(null);
       setError(null);
@@ -205,25 +323,41 @@ export function Digitizer({ model }: { model: ModelKey }) {
 
   const start = async (crop: Box | null = null) => {
     if (busy) return;
+    // A large box is read as a grid of smaller ones, because small regions read reliably.
+    const boxes: (Box | null)[] | null = crop && source.kind === "sheet" ? splitCrop(crop) : [null];
+    if (!boxes) {
+      setError("That box needs more than 6 region reads. Draw a smaller box.");
+      return;
+    }
     const controller = new AbortController();
     abort.current = controller;
     let timedOut = false;
-    const timer = window.setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, TIMEOUT_MS);
+    let timer = 0;
     setError(null);
     setElapsed(0);
     setRunning(Date.now());
     try {
-      const body =
-        source.kind === "sheet"
-          ? { model: active.id, sheet_id: source.id, ...(crop ? { crop_box: crop } : {}) }
-          : { model: active.id, image_url: source.dataUrl };
-      const next = parseScan(await postJson("/api/pid/analyze", body, controller.signal));
-      markGpuReady();
+      const parts: ScanResult[] = [];
+      for (const [i, box] of boxes.entries()) {
+        const known: ScanRegion[] = scan && scan.mode !== "region" && scan.regions.length > 0 ? scan.regions : (info?.tiles ?? []);
+        setZones(box ? [zoneOf(box)] : known.length > 0 ? known : WHOLE);
+        setPart(boxes.length > 1 ? [i + 1, boxes.length] : null);
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, TIMEOUT_MS);
+        const body =
+          source.kind === "sheet"
+            ? { model: active.id, sheet_id: source.id, ...(box ? { crop_box: box } : {}) }
+            : { model: active.id, image_url: source.dataUrl };
+        parts.push(parseScan(await postJson("/api/pid/analyze", body, controller.signal)));
+        markGpuReady();
+      }
+      const next = mergeScans(parts);
       setRuns((prev) => ({ ...prev, [key]: { scan: next, live: true } }));
-      setSelected(next.objects.length > 0 ? 0 : null);
+      setSelected(null);
+      setFilter("all");
       setHovered(null);
       setDraft(null);
       setRegion(null);
@@ -234,6 +368,7 @@ export function Digitizer({ model }: { model: ModelKey }) {
     } finally {
       window.clearTimeout(timer);
       setRunning(null);
+      setPart(null);
     }
   };
 
@@ -250,19 +385,8 @@ export function Digitizer({ model }: { model: ModelKey }) {
 
   const code = info?.code ?? "UPLOADED P&ID";
   const { x, y, k } = pz.view;
-  const selectedObj = selected === null ? undefined : scan?.objects[selected];
-  const center = (i: number): [number, number] | null => {
-    const o = scan?.objects[i];
-    return o ? [(o.bbox[0] + o.bbox[2]) / 2, ((o.bbox[1] + o.bbox[3]) / 2) * ky] : null;
-  };
-  const tagIndex = new Map<string, number>();
-  scan?.objects.forEach((o, i) => {
-    if (!tagIndex.has(o.tag)) tagIndex.set(o.tag, i);
-  });
-  const canRegion = source.kind === "sheet";
-  const regionTool = tool === "region" && canRegion && !busy;
 
-  // Region select: drag a crop box over the drawing instead of panning it.
+  // Crop: drag a dashed box over the drawing; nothing pans and nothing is selected.
   const point = (e: PointerEvent<HTMLDivElement>): [number, number] => {
     const r = e.currentTarget.getBoundingClientRect();
     return [clamp((e.clientX - r.left - x) / k, 0, content.w), clamp((e.clientY - r.top - y) / k, 0, content.h)];
@@ -287,6 +411,7 @@ export function Digitizer({ model }: { model: ModelKey }) {
       drawing.current = true;
       e.currentTarget.setPointerCapture(e.pointerId);
       setRegion(null);
+      setError(null);
       setDraft({ x0: px, y0: py, x1: px, y1: py });
     },
     onPointerMove: (e: PointerEvent<HTMLDivElement>) => {
@@ -306,18 +431,54 @@ export function Digitizer({ model }: { model: ModelKey }) {
         h: Math.abs(draft.y1 - draft.y0) / content.h,
       }
     : region
-      ? { x: region[0] / 1000, y: region[1] / 1000, w: (region[2] - region[0]) / 1000, h: (region[3] - region[1]) / 1000 }
+      ? zoneOf(region)
       : null;
+  const reads = region ? (splitCrop(region)?.length ?? null) : 1;
+
   const iconBtn = (on: boolean) =>
     cn(
       "flex size-8 items-center justify-center rounded-md text-ink transition-colors duration-200 hover:bg-band",
-      on && "bg-band text-cypress",
+      on && "bg-cypress-tint text-cypress",
     );
+  const toolButtons = (
+    <>
+      <button type="button" aria-pressed={tool === "select"} aria-label="Select" title="Select: click a box (Esc)" onClick={() => setTool("select")} className={iconBtn(tool === "select")}>
+        <MousePointer2 className="size-4" />
+      </button>
+      <button type="button" aria-pressed={tool === "pan"} aria-label="Hand" title="Hand: drag to move the drawing (hold Space)" onClick={() => setTool("pan")} className={iconBtn(tool === "pan")}>
+        <Hand className="size-4" />
+      </button>
+      <button
+        type="button"
+        aria-pressed={tool === "crop"}
+        aria-label="Crop"
+        title={canRegion ? "Crop: drag a box to read that region" : "Crop works on the 12 OPEN100 sheets"}
+        disabled={!canRegion}
+        onClick={() => setTool("crop")}
+        className={cn(iconBtn(tool === "crop"), "disabled:opacity-40")}
+      >
+        <SquareDashedMousePointer className="size-4" />
+      </button>
+    </>
+  );
+
+  const summary = scan?.summary;
+  const empty = scan !== undefined && objects.length === 0;
+  const emptyNote = !empty
+    ? null
+    : scan.mode === "region"
+      ? "No legible tags in this region (ask_expert: true). Draw a tighter box around 3 to 6 tagged symbols."
+      : source.kind === "upload"
+        ? "No legible tags on this drawing (ask_expert: true)."
+        : "No legible tags in the zones read on this sheet (ask_expert: true). Use Crop to inspect an area.";
+  const timing = run?.live ? (scan?.latency == null ? "live" : `${scan.latency.toFixed(1)} s`) : "saved read";
+  const stepNo = Math.floor(elapsed / 2.4) % 3;
+  const steps = ["Cropping high-res region", `Running ${active.label} vision`, "Building ISO 15926 DEXPI XML"];
 
   return (
-    <div className="lg:relative lg:h-full">
+    <div className="pb-[72px] lg:relative lg:h-full lg:pb-0">
       <div
-        className="relative h-[74dvh] min-h-[520px] lg:absolute lg:inset-0 lg:h-auto lg:min-h-0"
+        className="relative h-[74dvh] min-h-[560px] lg:absolute lg:inset-0 lg:h-auto lg:min-h-0"
         onDragOver={(e) => {
           e.preventDefault();
           setDropping(true);
@@ -328,10 +489,11 @@ export function Digitizer({ model }: { model: ModelKey }) {
         {/* Canvas */}
         <div
           ref={pz.ref}
-          {...(regionTool ? regionHandlers : pz.handlers)}
+          {...(cropping ? regionHandlers : pz.handlers)}
+          data-tool={hand ? "pan" : tool}
           className={cn(
             "absolute inset-0 touch-none select-none overflow-hidden bg-paper",
-            regionTool ? "cursor-crosshair" : pz.dragging ? "cursor-grabbing" : tool === "pan" ? "cursor-grab" : "cursor-default",
+            cropping ? "cursor-crosshair" : hand ? (pz.dragging ? "cursor-grabbing" : "cursor-grab") : "cursor-default",
           )}
           aria-label={`Drawing canvas: ${code}`}
         >
@@ -353,61 +515,49 @@ export function Digitizer({ model }: { model: ModelKey }) {
                     y={r.y * content.h}
                     width={r.w * 1000}
                     height={r.h * content.h}
-                    fill="var(--navy)"
-                    fillOpacity={0.025}
-                    stroke="var(--navy)"
-                    strokeOpacity={0.55}
+                    fill="none"
+                    stroke="var(--slate)"
+                    strokeOpacity={0.45}
                     strokeWidth={1}
                     strokeDasharray="6 4"
                     vectorEffect="non-scaling-stroke"
                     pointerEvents="none"
                   />
                 ))}
-                {scan.connections.map((c, i) => {
-                  const a = tagIndex.get(c.from);
-                  const b = tagIndex.get(c.to);
-                  const from = a === undefined ? null : center(a);
-                  const to = b === undefined ? null : center(b);
-                  if (!from || !to || a === b) return null;
-                  const lit = focusObj !== undefined && (c.from === focusObj.tag || c.to === focusObj.tag);
-                  return (
-                    <line
-                      key={`c${i}`}
-                      x1={from[0]}
-                      y1={from[1]}
-                      x2={to[0]}
-                      y2={to[1]}
-                      stroke="var(--cypress)"
-                      strokeWidth={lit ? 1.5 : 1}
-                      strokeOpacity={lit ? 0.95 : 0.28}
-                      vectorEffect="non-scaling-stroke"
-                      pointerEvents="none"
-                    />
-                  );
-                })}
-                {scan.objects.map((o, i) => {
-                  const on = i === selected;
-                  const near = i === hovered || (focusObj !== undefined && linked.includes(o.tag));
-                  const tone = o.review ? "var(--amber)" : "var(--cypress)";
+                {/* Connections stay hidden; only the hovered or selected tag shows its curved links. */}
+                {focusObj
+                  ? linked.map((tag) => {
+                      const i = tagIndex.get(tag);
+                      const to = i === undefined ? undefined : objects[i];
+                      return to && to !== focusObj ? (
+                        <Connector key={tag} a={rectOf(focusObj)} b={rectOf(to)} color={boxColor(focusObj)} px={1 / k} />
+                      ) : null;
+                    })
+                  : null}
+                {objects.map((o, i) => {
+                  const on = i === focus;
+                  const near = focusObj !== undefined && linked.includes(o.tag);
+                  const tone = boxColor(o);
+                  const r = rectOf(o);
                   return (
                     <rect
                       key={i}
-                      x={o.bbox[0]}
-                      y={o.bbox[1] * ky}
-                      width={o.bbox[2] - o.bbox[0]}
-                      height={(o.bbox[3] - o.bbox[1]) * ky}
+                      data-box={o.tag}
+                      x={r.x}
+                      y={r.y}
+                      width={r.w}
+                      height={r.h}
                       fill={tone}
-                      fillOpacity={on ? 0.16 : near ? 0.08 : 0}
+                      fillOpacity={on ? 0.2 : 0.12}
                       stroke={tone}
-                      strokeWidth={1.5}
+                      strokeWidth={on || near ? 2.5 : 2}
+                      opacity={!matches(o, filter) ? 0.15 : focusObj !== undefined && !on && !near ? 0.4 : 1}
                       {...(o.review ? { strokeDasharray: "5 3" } : {})}
                       vectorEffect="non-scaling-stroke"
-                      style={{ pointerEvents: tool === "select" ? "all" : "none", cursor: "pointer" }}
+                      style={{ pointerEvents: selecting ? "all" : "none", cursor: "pointer", transition: "opacity 0.2s" }}
                       onPointerEnter={() => setHovered(i)}
                       onPointerLeave={() => setHovered((h) => (h === i ? null : h))}
-                      onClick={() => {
-                        if (!pz.wasDrag()) select(i, true);
-                      }}
+                      onClick={() => select(i, true)}
                     >
                       <title>{o.tag}</title>
                     </rect>
@@ -418,19 +568,20 @@ export function Digitizer({ model }: { model: ModelKey }) {
             {scan?.regions.map((r) => (
               <span
                 key={r.id}
-                className="pointer-events-none absolute translate-x-1 translate-y-1 whitespace-nowrap rounded-sm bg-card/90 px-1 font-mono text-[9px] leading-[1.6] text-navy"
+                className="pointer-events-none absolute translate-x-1 translate-y-1 whitespace-nowrap rounded-sm bg-card/90 px-1 font-mono text-[9px] leading-[1.6] text-ink-muted"
                 style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%` }}
               >
                 Scanned zone {r.id}
               </span>
             ))}
-            {crop ? (
+            {busy ? <ScanOverlay zones={zones} /> : null}
+            {crop && !busy ? (
               <>
                 <div
                   className="pointer-events-none absolute border-[1.5px] border-dashed border-cypress bg-cypress/5"
                   style={{ left: `${crop.x * 100}%`, top: `${crop.y * 100}%`, width: `${crop.w * 100}%`, height: `${crop.h * 100}%` }}
                 />
-                {region && !busy ? (
+                {region ? (
                   <div
                     className="absolute flex -translate-x-full items-center gap-1 pt-1.5"
                     style={{ left: `${(crop.x + crop.w) * 100}%`, top: `${(crop.y + crop.h) * 100}%` }}
@@ -441,10 +592,8 @@ export function Digitizer({ model }: { model: ModelKey }) {
                       onClick={() => void start(region)}
                       className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md bg-cypress px-3 text-[12.5px] font-medium text-primary-foreground shadow-sm transition-colors duration-200 hover:bg-cypress-hover"
                     >
-                      Read selected region
-                      <span aria-hidden="true" className="text-[9px]">
-                        ▶
-                      </span>
+                      {reads === null ? "Box too large" : reads > 1 ? `Read region in ${reads} parts` : "Read selected region"}
+                      <span aria-hidden="true">▸</span>
                     </button>
                     <button
                       type="button"
@@ -458,13 +607,12 @@ export function Digitizer({ model }: { model: ModelKey }) {
                 ) : null}
               </>
             ) : null}
-            {focusObj ? (
+            {focusObj && !busy ? (
               <span
-                className={cn(
-                  "pointer-events-none absolute -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-full border bg-card px-2 py-0.5 font-mono text-[10.5px] font-medium text-ink shadow-sm",
-                  focusObj.review ? "border-amber" : "border-cypress",
-                )}
+                data-testid="tag-pill"
+                className="pointer-events-none absolute -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-full border bg-card px-2 py-0.5 font-mono text-[10.5px] font-medium text-ink shadow-sm"
                 style={{
+                  borderColor: boxColor(focusObj),
                   left: `${(focusObj.bbox[0] + focusObj.bbox[2]) / 20}%`,
                   top: `calc(${focusObj.bbox[1] / 10}% - 6px)`,
                 }}
@@ -480,178 +628,183 @@ export function Digitizer({ model }: { model: ModelKey }) {
           </div>
         ) : null}
 
-        {/* Top: sheet pill, tools, status ribbon */}
-        <div className="pointer-events-none absolute inset-x-3 top-3 flex flex-col items-start gap-2 lg:right-[364px]">
-          <div className={cn(CARD, "flex max-w-full flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2")}>
-            <p className="flex min-w-0 items-baseline gap-2.5">
-              <span className="shrink-0 text-[14px] font-bold text-ink">{code}</span>
-              <span className="truncate font-mono text-[11px] text-ink-muted">
-                {info ? `${info.number} · ${info.title}` : source.kind === "upload" ? source.name : ""}
-              </span>
-            </p>
-            <ul className="hidden items-center gap-1.5 xl:flex" aria-label="Symbol classes">
-              {LEGEND.map(([kind, label]) => (
-                <li key={kind} className="flex items-center gap-1.5 rounded border border-hairline px-2 py-1 font-mono text-[10.5px] text-ink">
-                  <span className={cn("size-2 rounded-[2px]", CLASS_DOT[kind])} aria-hidden="true" />
-                  {label}
-                </li>
-              ))}
-            </ul>
-            <div className="flex items-center rounded-md border border-hairline font-mono text-[11px] text-ink">
-              <button type="button" onClick={() => pz.zoomBy(1 / 1.25)} aria-label="Zoom out" className="flex h-7 w-8 items-center justify-center hover:bg-band">
-                <Minus className="size-3.5" />
-              </button>
-              <span className="w-12 border-x border-hairline text-center tabular-nums leading-7">{pz.percent}%</span>
-              <button type="button" onClick={() => pz.zoomBy(1.25)} aria-label="Zoom in" className="flex h-7 w-8 items-center justify-center hover:bg-band">
-                <Plus className="size-3.5" />
-              </button>
-              <button type="button" onClick={pz.fit} className="h-7 border-l border-hairline px-2.5 hover:bg-band">
-                Fit
-              </button>
-            </div>
-          </div>
-          <div className="flex max-w-full items-start gap-2">
-            <div className={cn(CARD, "flex flex-col items-center gap-0.5 p-1")} role="group" aria-label="Canvas tools">
-              <button type="button" aria-pressed={tool === "select"} aria-label="Select" onClick={() => setTool("select")} className={iconBtn(tool === "select")}>
-                <MousePointer2 className="size-4" />
-              </button>
-              <button type="button" aria-pressed={tool === "pan"} aria-label="Pan" onClick={() => setTool("pan")} className={iconBtn(tool === "pan")}>
-                <Hand className="size-4" />
-              </button>
-              <button
-                type="button"
-                aria-pressed={tool === "region"}
-                aria-label="Scan region"
-                title={canRegion ? "Scan region: drag a box over the drawing" : "Scan region works on the 12 OPEN100 sheets"}
-                disabled={!canRegion}
-                onClick={() => setTool("region")}
-                className={cn(iconBtn(tool === "region"), "disabled:opacity-40")}
-              >
-                <SquareDashedMousePointer className="size-4" />
-              </button>
-              <button type="button" aria-label="Zoom in" onClick={() => pz.zoomBy(1.25)} className={iconBtn(false)}>
-                <Plus className="size-4" />
-              </button>
-              <button type="button" aria-label="Zoom out" onClick={() => pz.zoomBy(1 / 1.25)} className={iconBtn(false)}>
-                <Minus className="size-4" />
-              </button>
-              <span className="py-1 font-mono text-[9.5px] tabular-nums text-ink-muted">{pz.percent}%</span>
-            </div>
-            <p className={cn(CARD, "flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 font-mono text-[11px] text-ink-muted")}>
-              {scan ? (
-                <>
-                  <span>
-                    <b className={cn("font-medium", model === "26b" ? "text-navy" : "text-cypress")}>{active.label}</b>
-                  </span>
-                  <span>
-                    {scan.mode === "region" ? "Region read" : "Tiles read"}{" "}
-                    <b className="font-medium text-ink">{scan.tilesRead ?? 1}</b>
-                  </span>
-                  <span>
-                    Tags <b className="font-medium text-ink">{scan.objects.length}</b>
-                  </span>
-                  <span>
-                    Review <b className={cn("font-medium", scan.reviewCount > 0 ? "text-amber" : "text-ink")}>{scan.reviewCount}</b>
-                  </span>
-                  <span>
-                    DEXPI XML{" "}
-                    <b className="font-medium text-cypress">{scan.dexpiXml ? "valid" : "none"}</b>
-                  </span>
-                  <span>
-                    ask_expert{" "}
-                    <b className={cn("font-medium", scan.askExpert ? "text-amber" : "text-ink")}>{String(scan.askExpert)}</b>
-                  </span>
-                  <span>{run?.live ? `live${scan.latency === null ? "" : ` · ${scan.latency.toFixed(1)} s`}` : "saved read"}</span>
-                </>
-              ) : (
-                <span>
-                  Not read by {active.label} yet. Press {source.kind === "upload" ? "Analyze uploaded P&ID" : "Read sheet"}
-                  {canRegion ? ", or drag a box with the Scan region tool" : ""}.
+        {/* Left: the three exclusive tools (a row under the canvas on phones) */}
+        <div className={cn(CARD, "absolute left-3 top-1/2 hidden -translate-y-1/2 flex-col items-center gap-0.5 p-1 sm:flex")} role="group" aria-label="Canvas tools">
+          {toolButtons}
+        </div>
+
+        {/* Top: sheet pill with zoom and filters, then the result summary */}
+        <div ref={topRef} className="pointer-events-none absolute inset-x-3 top-3 flex flex-col items-start gap-2 lg:right-[364px]">
+          <div className="flex max-w-full flex-wrap items-start gap-2">
+            <div className={cn(CARD, "flex min-w-0 max-w-full items-center gap-x-3 px-3 py-2")}>
+              <p className="flex min-w-0 items-baseline gap-2.5">
+                <span className="shrink-0 whitespace-nowrap text-[14px] font-bold text-ink">{code}</span>
+                <span className="hidden truncate font-mono text-[11px] text-ink-muted sm:inline">
+                  {info ? `${info.number} · ${info.title}` : source.kind === "upload" ? source.name : ""}
                 </span>
-              )}
-            </p>
+              </p>
+              <div className="flex shrink-0 items-center rounded-md border border-hairline font-mono text-[11px] text-ink">
+                <button type="button" onClick={() => pz.zoomBy(1 / 1.25)} aria-label="Zoom out" className="flex h-7 w-8 items-center justify-center hover:bg-band">
+                  <Minus className="size-3.5" />
+                </button>
+                <span data-testid="zoom" className="w-12 border-x border-hairline text-center tabular-nums leading-7">{pz.percent}%</span>
+                <button type="button" onClick={() => pz.zoomBy(1.25)} aria-label="Zoom in" className="flex h-7 w-8 items-center justify-center hover:bg-band">
+                  <Plus className="size-3.5" />
+                </button>
+                <button type="button" onClick={pz.fit} className="h-7 border-l border-hairline px-2.5 hover:bg-band">
+                  Fit
+                </button>
+              </div>
+            </div>
+            {scan ? (
+              <div className={cn(CARD, "flex max-w-full items-center gap-1 overflow-x-auto p-1")} role="group" aria-label="Show classes">
+                {filters.map(([value, label, n]) => {
+                  const on = filter === value;
+                  const tone = value === "all" ? null : value === "review" ? REVIEW_COLOR : CLASS_COLOR[value];
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => setFilter(value)}
+                      className={cn(
+                        "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 font-mono text-[10.5px] transition-colors duration-200",
+                        on ? "bg-ink text-primary-foreground" : "text-ink hover:bg-band",
+                        n === 0 && !on && "text-ink-muted",
+                      )}
+                    >
+                      {tone ? <span className="size-2 rounded-[2px]" style={{ background: tone }} aria-hidden="true" /> : null}
+                      {label} <span className="tabular-nums">{n}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
+
+          <div className={cn(CARD, "max-w-full px-3 py-2.5 sm:max-w-[760px]")} data-testid="summary">
+            {summary && scan ? (
+              <>
+                <button
+                  type="button"
+                  aria-expanded={summaryOpen}
+                  onClick={() => setSummaryOpen((o) => !o)}
+                  className="flex w-full items-center gap-2 font-mono text-[11.5px] text-ink sm:hidden"
+                >
+                  <span className={cn("size-2 shrink-0 rounded-full", STATUS_DOT[summary.status])} aria-hidden="true" />
+                  <span className="min-w-0 truncate tabular-nums">
+                    {summary.totalTags} tags · {summary.reviewTags} review · {timing}
+                  </span>
+                  <ChevronDown className={cn("ml-auto size-3.5 shrink-0 transition-transform duration-200", summaryOpen && "rotate-180")} aria-hidden="true" />
+                </button>
+                <div className={cn(summaryOpen ? "mt-2 block" : "hidden", "sm:mt-0 sm:block")}>
+                  <p className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap font-mono text-[10.5px] font-medium uppercase tracking-[0.1em] text-ink-muted">
+                      <span className={cn("size-2 rounded-full", STATUS_DOT[summary.status])} aria-hidden="true" />
+                      {summary.status === "verified" ? "Read" : summary.status === "review" ? `Read · ${summary.reviewTags} to review` : "Abstained"}
+                    </span>
+                    <span className="min-w-0 text-[15px] font-medium leading-snug text-ink">{summary.headline}</span>
+                  </p>
+                  <ul className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 font-mono text-[10.5px] text-ink-muted">
+                    {CLASS_KINDS.filter((kind) => summary.counts[kind] > 0).map((kind) => (
+                      <li
+                        key={kind}
+                        className="whitespace-nowrap rounded border px-1.5 py-0.5 font-medium"
+                        style={{ color: CLASS_COLOR[kind], borderColor: `color-mix(in oklab, ${CLASS_COLOR[kind]} 35%, transparent)` }}
+                      >
+                        {CLASS_PLURAL[kind]} {summary.counts[kind]}
+                      </li>
+                    ))}
+                    <li className="whitespace-nowrap">
+                      {summary.totalConnections} {summary.totalConnections === 1 ? "connection" : "connections"}
+                    </li>
+                    <li className={cn("whitespace-nowrap", summary.dexpiValid ? "text-cypress" : "text-amber")}>
+                      DEXPI XML {summary.dexpiValid ? "valid" : "invalid"}
+                    </li>
+                    <li className="whitespace-nowrap tabular-nums">{timing}</li>
+                    <li className={cn("whitespace-nowrap font-medium", scan.model === MODELS["26b"].id ? "text-navy" : "text-cypress")}>
+                      {modelLabel(scan.model)}
+                    </li>
+                  </ul>
+                  {emptyNote ? <p className="mt-2 text-[13px] leading-snug text-amber">{emptyNote}</p> : null}
+                  {summary.findings.length > 0 ? (
+                    <ul className="mt-2 list-disc space-y-0.5 pl-4 text-[13px] leading-snug text-ink-muted">
+                      {summary.findings.slice(0, 4).map((f) => (
+                        <li key={f}>{f}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              </>
+            ) : (
+              <p className="text-[13px] leading-snug text-ink-muted">
+                Not read by {active.label} yet. Press {source.kind === "upload" ? "Analyze uploaded P&ID" : "Read sheet"}
+                {canRegion ? ", or drag a box with the Crop tool" : ""}.
+              </p>
+            )}
           </div>
         </div>
 
-        {/* Bottom: run bar and filmstrip */}
-        <div className="pointer-events-none absolute inset-x-3 bottom-3 flex flex-col items-start gap-2 lg:right-[364px]">
-          <div className={cn(CARD, "flex max-w-full flex-wrap items-center gap-x-4 gap-y-2 px-2 py-2 pr-4")}>
-            <button
-              type="button"
-              onClick={() => void start(region)}
-              disabled={busy}
-              className="inline-flex h-9 items-center gap-1.5 rounded-md bg-cypress px-4 text-[13px] font-medium text-primary-foreground transition-colors duration-200 hover:bg-cypress-hover disabled:opacity-60"
-            >
-              {busy ? "Reading" : region ? "Read selected region" : source.kind === "upload" ? "Analyze uploaded P&ID" : "Read sheet"}
-              <span aria-hidden="true" className="text-[9px]">
-                ▶
-              </span>
-            </button>
-            <span className="relative h-[3px] w-32 overflow-hidden rounded-full bg-hairline" aria-hidden="true">
-              <span
-                className={cn(
-                  "absolute inset-y-0 left-0 rounded-full bg-cypress",
-                  busy ? "progress-sweep w-2/5" : run?.live ? "w-full" : "w-0",
-                )}
-              />
-            </span>
-            <p className="font-mono text-[11px] tabular-nums text-ink-muted" role="status">
-              {busy ? `${elapsed.toFixed(1)} s` : null}
-              {busy || gpu === "standby" ? (
-                <span className="inline-flex items-center gap-1.5">
-                  {busy ? <span className="mx-1.5">·</span> : null}
-                  <span className="size-1.5 rounded-full bg-ink-muted/50" aria-hidden="true" />
-                  First live run wakes the GPU
-                </span>
-              ) : null}
-            </p>
-            {busy ? (
-              <button type="button" onClick={() => abort.current?.abort()} className="font-mono text-[11px] text-ink underline-offset-2 hover:underline">
-                Cancel
+        {/* Bottom: credit, run bar and filmstrip */}
+        <div ref={bottomRef} className="pointer-events-none absolute inset-x-3 bottom-3 flex flex-col items-start gap-2 lg:right-[364px]">
+          {canRegion ? <p className="max-w-full font-mono text-[10px] leading-snug text-ink-muted">{OPEN100_CREDIT}</p> : null}
+          <div className={cn(CARD, "max-w-full px-2 py-2 pr-4")}>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <button
+                type="button"
+                onClick={() => void start(region)}
+                disabled={busy}
+                className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-md bg-cypress px-4 text-[13px] font-medium text-primary-foreground transition-colors duration-200 hover:bg-cypress-hover disabled:opacity-60"
+              >
+                {busy ? "Reading" : region ? "Read selected region" : source.kind === "upload" ? "Analyze uploaded P&ID" : "Read sheet"}
+                <span aria-hidden="true">▸</span>
               </button>
+              {busy ? (
+                <button type="button" onClick={() => abort.current?.abort()} className="font-mono text-[11px] text-ink underline-offset-2 hover:underline">
+                  Cancel
+                </button>
+              ) : (
+                <p className="min-w-0 max-w-[420px] text-[12px] leading-snug text-ink-muted">
+                  {source.kind === "upload"
+                    ? "Reads the whole uploaded drawing in one pass."
+                    : "Reads the main process zones on this sheet. Use Crop to inspect any other area."}
+                </p>
+              )}
+            </div>
+            {busy ? (
+              <p className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 pl-2 font-mono text-[11px] text-ink-muted" role="status">
+                {steps.map((label, i) => (
+                  <span key={label} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    {i > 0 ? <span aria-hidden="true">→</span> : null}
+                    <span className={cn("transition-colors duration-300", i === stepNo && "font-medium text-cypress")}>{label}</span>
+                  </span>
+                ))}
+                <span className="whitespace-nowrap tabular-nums text-ink">
+                  · {elapsed.toFixed(1)} s{part ? ` · part ${part[0]} of ${part[1]}` : ""}
+                </span>
+                {elapsed > 8 ? <span className="whitespace-nowrap">· First live run wakes the GPU</span> : null}
+              </p>
+            ) : gpu === "standby" ? (
+              <p className="mt-1.5 flex items-center gap-1.5 pl-2 font-mono text-[11px] text-ink-muted">
+                <span className="size-1.5 rounded-full bg-ink-muted/50" aria-hidden="true" />
+                First live run wakes the GPU
+              </p>
             ) : null}
             {error ? (
-              <p role="alert" className="basis-full pl-2 text-[12.5px] leading-snug text-amber">
+              <p role="alert" className="mt-2 pl-2 text-[12.5px] leading-snug text-amber">
                 {error}
               </p>
             ) : null}
           </div>
 
           <div className={cn(CARD, "flex max-w-full gap-2 overflow-x-auto p-2")}>
-            {sheets.map((s) => {
-              const on = source.kind === "sheet" && source.id === s.id;
-              return (
-                <button
-                  key={s.id}
-                  type="button"
-                  disabled={busy}
-                  aria-pressed={on}
-                  onClick={() => pick({ kind: "sheet", id: s.id })}
-                  title={`${s.number} · ${s.title}`}
-                  className={cn(
-                    "w-[98px] shrink-0 rounded-md border p-1.5 text-left transition-colors duration-200 disabled:opacity-60",
-                    on ? "border-cypress ring-1 ring-cypress" : "border-hairline hover:border-rule hover:bg-band",
-                  )}
-                >
-                  <img
-                    src={sheetImageUrl(s.id)}
-                    alt=""
-                    width={84}
-                    height={56}
-                    loading="lazy"
-                    className="aspect-[3/2] w-full bg-paper object-contain"
-                  />
-                  <span className="mt-1.5 block truncate font-mono text-[9.5px] font-medium text-ink">{s.code}</span>
-                </button>
-              );
-            })}
             <button
               type="button"
               disabled={busy}
               aria-pressed={source.kind === "upload"}
               onClick={() => (upload && source.kind !== "upload" ? pick(upload) : fileRef.current?.click())}
               className={cn(
-                "flex w-[98px] shrink-0 flex-col items-center justify-center gap-1 rounded-md border border-dashed p-1.5 text-center text-[11.5px] font-medium text-cypress transition-colors duration-200 hover:bg-cypress-tint disabled:opacity-60",
+                "flex w-24 shrink-0 flex-col items-center justify-center gap-1 rounded-md border border-dashed p-1.5 text-center text-[11.5px] font-medium text-cypress transition-colors duration-200 hover:bg-cypress-tint disabled:opacity-60 sm:w-[98px]",
                 source.kind === "upload" ? "border-cypress bg-cypress-tint" : "border-cypress-line",
               )}
             >
@@ -681,19 +834,64 @@ export function Digitizer({ model }: { model: ModelKey }) {
                 void addFile(file);
               }}
             />
+            {sheets.map((s) => {
+              const on = source.kind === "sheet" && source.id === s.id;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  disabled={busy}
+                  aria-pressed={on}
+                  onClick={() => pick({ kind: "sheet", id: s.id })}
+                  title={`${s.number} · ${s.title}`}
+                  className={cn(
+                    "w-24 shrink-0 rounded-md border p-1.5 text-left transition-colors duration-200 disabled:opacity-60 sm:w-[98px]",
+                    on ? "border-cypress ring-1 ring-cypress" : "border-hairline hover:border-rule hover:bg-band",
+                  )}
+                >
+                  <img src={sheetImageUrl(s.id)} alt="" width={84} height={56} loading="lazy" className="aspect-[3/2] w-full bg-paper object-contain" />
+                  <span className="mt-1.5 block truncate font-mono text-[9.5px] font-medium text-ink">{s.code}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
+      </div>
+
+      {/* Phones: the tools sit in a row under the canvas */}
+      <div className="mx-3 mt-3 flex items-center gap-1 rounded-lg border border-hairline bg-card p-1 shadow-sm sm:hidden" role="group" aria-label="Canvas tools">
+        {toolButtons}
+        <span className="ml-2 font-mono text-[11px] text-ink-muted">{tool === "select" ? "Select" : tool === "pan" ? "Hand" : "Crop"}</span>
       </div>
 
       {/* Inspector */}
       <aside
         aria-label="Inspector"
-        className="m-3 flex flex-col overflow-hidden rounded-lg border border-hairline bg-card shadow-soft lg:absolute lg:inset-y-3 lg:right-3 lg:m-0 lg:w-[340px]"
+        className="m-3 flex flex-col overflow-hidden rounded-lg border border-hairline bg-card shadow-soft lg:absolute lg:bottom-[72px] lg:right-3 lg:top-3 lg:m-0 lg:w-[340px]"
       >
         <div className="border-b border-hairline px-4 pb-0 pt-3.5">
           <p className="font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-ink-muted">Selected</p>
           <p className="mt-1 truncate font-mono text-[18px] font-medium text-ink">{selectedObj?.tag ?? "No tag selected"}</p>
-          <div className="mt-3 flex gap-1" role="tablist" aria-label="Inspector views">
+          {selectedObj ? (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5" data-testid="connected">
+              <span className="font-mono text-[10.5px] text-ink-muted">Connected to</span>
+              {selectedLinks.length > 0 ? (
+                selectedLinks.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => jumpTo(tag)}
+                    className="whitespace-nowrap rounded-full border border-hairline bg-card px-2 py-0.5 font-mono text-[10.5px] font-medium text-ink transition-colors duration-200 hover:border-cypress hover:bg-cypress-tint"
+                  >
+                    {tag}
+                  </button>
+                ))
+              ) : (
+                <span className="font-mono text-[10.5px] text-ink-muted">no tagged neighbour in this read</span>
+              )}
+            </div>
+          ) : null}
+          <div className="mt-3 flex items-center gap-1" role="tablist" aria-label="Inspector views">
             {(
               [
                 ["topology", "Topology"],
@@ -701,19 +899,21 @@ export function Digitizer({ model }: { model: ModelKey }) {
                 ["json", "Raw JSON"],
               ] as const
             ).map(([t, label]) => (
-              <button
-                key={t}
-                type="button"
-                role="tab"
-                aria-selected={tab === t}
-                onClick={() => setTab(t)}
-                className={cn(
-                  "-mb-px border-b-2 px-2.5 pb-2 pt-1 text-[12.5px] font-medium transition-colors duration-200",
-                  tab === t ? "border-cypress text-ink" : "border-transparent text-ink-muted hover:text-ink",
-                )}
-              >
-                {label}
-              </button>
+              <span key={t} className="flex items-center">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === t}
+                  onClick={() => setTab(t)}
+                  className={cn(
+                    "-mb-px border-b-2 px-2.5 pb-2 pt-1 text-[12.5px] font-medium transition-colors duration-200",
+                    tab === t ? "border-cypress text-ink" : "border-transparent text-ink-muted hover:text-ink",
+                  )}
+                >
+                  {label}
+                </button>
+                {t === "xml" ? <InfoButton topic="dexpi" className="-ml-1 mb-1.5 mr-1.5" /> : null}
+              </span>
             ))}
           </div>
         </div>
@@ -725,13 +925,12 @@ export function Digitizer({ model }: { model: ModelKey }) {
               neighbours and DEXPI XML.
             </p>
           ) : tab === "topology" ? (
-            scan.objects.length === 0 ? (
-              <p className="px-4 py-6 text-[13.5px] leading-relaxed text-ink-muted">
-                No tagged symbols were returned for this drawing.
-              </p>
+            empty ? (
+              <p className="px-4 py-6 text-[13.5px] leading-relaxed text-ink-muted">{emptyNote}</p>
             ) : (
               <ul>
-                {scan.objects.map((o, i) => {
+                {objects.map((o, i) => {
+                  if (!matches(o, filter)) return null;
                   const kind = classKind(o.symbolClass);
                   const near = neighbours(o.tag, scan.connections);
                   const on = i === selected;
@@ -750,17 +949,23 @@ export function Digitizer({ model }: { model: ModelKey }) {
                         <span className="min-w-0">
                           <span className="block truncate font-mono text-[13px] font-medium text-ink">{o.tag}</span>
                           <span className="mt-0.5 flex items-center gap-1.5 font-mono text-[10.5px] text-ink-muted">
-                            <span className={cn("size-1.5 rounded-[1px]", CLASS_DOT[kind])} aria-hidden="true" />
+                            <span className="size-1.5 rounded-[1px]" style={{ background: CLASS_COLOR[kind] }} aria-hidden="true" />
                             {CLASS_LABEL[kind]}
                             {o.tile ? ` · ${o.tile}` : ""}
                           </span>
-                          <span className="mt-1.5 block break-words font-mono text-[10.5px] leading-relaxed text-ink-muted">
+                          <span className="mt-1.5 block font-mono text-[10.5px] leading-relaxed text-ink-muted">
                             {near.length > 0 ? (
                               <>
-                                pipes to <span className="text-ink">{near.join(", ")}</span>
+                                pipes to{" "}
+                                {near.map((tag, n) => (
+                                  <span key={tag} className="whitespace-nowrap text-ink">
+                                    {tag}
+                                    {n < near.length - 1 ? ", " : ""}
+                                  </span>
+                                ))}
                               </>
                             ) : (
-                              "no tagged neighbour on this sheet"
+                              "no tagged neighbour in this read"
                             )}
                           </span>
                         </span>
@@ -782,7 +987,7 @@ export function Digitizer({ model }: { model: ModelKey }) {
             lines.length > 0 ? (
               <XmlView lines={lines} blocks={blocks} active={selected} onActive={(i) => setHovered(i)} className="absolute inset-0" />
             ) : (
-              <p className="px-4 py-6 text-[13.5px] text-ink-muted">No DEXPI XML was returned for this drawing.</p>
+              <p className="px-4 py-6 text-[13.5px] text-ink-muted">No DEXPI XML was returned for this read.</p>
             )
           ) : (
             <pre className="whitespace-pre-wrap break-words px-4 py-3 font-mono text-[11px] leading-[1.7] text-ink">{scan.rawJson}</pre>
@@ -797,19 +1002,20 @@ export function Digitizer({ model }: { model: ModelKey }) {
                 "Unreadable tiles return ask_expert true instead of a guess."
               ) : scan.askExpert ? (
                 <>
-                  CAI-1 abstained on this drawing: <code className="font-mono text-[11.5px]">ask_expert: true</code>. It
-                  needs an engineer instead of a guess.
+                  CAI-1 abstained on this {scan.mode === "region" ? "region" : source.kind === "upload" ? "drawing" : "sheet"}:{" "}
+                  <code className="whitespace-nowrap font-mono text-[11.5px]">ask_expert: true</code>. It needs an engineer
+                  instead of a guess.
                 </>
-              ) : scan.reviewCount > 0 ? (
+              ) : reviewCount > 0 ? (
                 <>
-                  {scan.reviewCount} {scan.reviewCount === 1 ? "tag" : "tags"} failed the format check (two numbers run
-                  together) and wait for an engineer. Unreadable tiles return{" "}
-                  <code className="font-mono text-[11.5px]">ask_expert: true</code> instead of a guess.
+                  {reviewCount} {reviewCount === 1 ? "tag" : "tags"} failed the format check (two numbers run together)
+                  and {reviewCount === 1 ? "waits" : "wait"} for an engineer. Unreadable tiles return{" "}
+                  <code className="whitespace-nowrap font-mono text-[11.5px]">ask_expert: true</code> instead of a guess.
                 </>
               ) : (
                 <>
                   No tags flagged for review. Unreadable tiles return{" "}
-                  <code className="font-mono text-[11.5px]">ask_expert: true</code> instead of a guess.
+                  <code className="whitespace-nowrap font-mono text-[11.5px]">ask_expert: true</code> instead of a guess.
                 </>
               )}
             </p>
@@ -830,7 +1036,7 @@ export function Digitizer({ model }: { model: ModelKey }) {
                 if (scan?.dexpiXml)
                   downloadBlob(new Blob([scan.dexpiXml], { type: "application/xml" }), `${code.replace(/[^\w-]+/g, "_")}.xml`);
               }}
-              className="h-9 rounded-md border border-rule bg-card px-3 text-[13px] font-medium text-ink transition-colors duration-200 hover:bg-band disabled:opacity-40"
+              className="h-9 whitespace-nowrap rounded-md border border-rule bg-card px-3 text-[13px] font-medium text-ink transition-colors duration-200 hover:bg-band disabled:opacity-40"
             >
               Download .xml
             </button>

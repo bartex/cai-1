@@ -9,7 +9,10 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
  * Wheel, pinch and drag for a drawing of `content` size inside a container.
  * `pad` reserves room for floating panels, so "Fit" centres the drawing in the free area.
  */
-export function usePanZoom(content: { w: number; h: number }, pad: (width: number) => Pad) {
+export function usePanZoom(content: { w: number; h: number }, pad: (width: number) => Pad, canPan = true) {
+  // One finger or the mouse pans only while the Hand tool is on; wheel and pinch always zoom.
+  const panRef = useRef(canPan);
+  panRef.current = canPan;
   const ref = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>({ x: 0, y: 0, k: 0.5 });
   const [fitK, setFitK] = useState(0.5);
@@ -80,6 +83,17 @@ export function usePanZoom(content: { w: number; h: number }, pad: (width: numbe
     [area, glide, content.w, content.h],
   );
 
+  /** Glides a point of the drawing to the centre of the free area, keeping the zoom. */
+  const panTo = useCallback(
+    (cx: number, cy: number) => {
+      const a = area();
+      if (!a) return;
+      const k = viewRef.current.k;
+      glide({ k, x: a.l + a.w / 2 - cx * k, y: a.t + a.h / 2 - cy * k });
+    },
+    [area, glide],
+  );
+
   useLayoutEffect(fit, [fit]);
   useEffect(() => {
     const el = ref.current;
@@ -141,6 +155,7 @@ export function usePanZoom(content: { w: number; h: number }, pad: (width: numbe
     if (!prev || !el) return;
     const next = { x: e.clientX, y: e.clientY };
     if (pointers.current.size === 1) {
+      if (!panRef.current) return;
       const dx = next.x - prev.x;
       const dy = next.y - prev.y;
       drag.current.travelled += Math.abs(dx) + Math.abs(dy);
@@ -178,6 +193,7 @@ export function usePanZoom(content: { w: number; h: number }, pad: (width: numbe
     percent: Math.round((view.k / fitK) * 100),
     fit,
     focusRect,
+    panTo,
     zoomBy,
     dragging,
     /** True when the press that just ended was a drag, so the click that follows is ignored. */

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 import { useGpuStatus } from "@/lib/gpu-status";
 import { MODELS, type ModelKey } from "@/components/studio/api";
+import { InfoButton } from "@/components/info";
 
 const NAV = [
   { label: "X-ray", id: "xray" },
@@ -14,6 +15,52 @@ const NAV = [
 ] as const;
 
 export type StudioMode = "digitizer" | "agent";
+
+/** Phones and tablets: a menu button that opens the section links under the header. */
+function MobileNav() {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+  return (
+    <div className="lg:hidden">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls="section-menu"
+        aria-label={open ? "Close the section menu" : "Open the section menu"}
+        onClick={() => setOpen((o) => !o)}
+        className="flex size-9 flex-col items-center justify-center gap-[5px] rounded-md border border-hairline bg-card text-ink transition-colors duration-200 hover:bg-band"
+      >
+        <span aria-hidden="true" className={cn("h-px w-4 bg-ink transition-transform duration-200", open && "translate-y-[3px] rotate-45")} />
+        <span aria-hidden="true" className={cn("h-px w-4 bg-ink transition-transform duration-200", open && "-translate-y-[3px] -rotate-45")} />
+      </button>
+      {open ? (
+        <nav id="section-menu" aria-label="Sections" className="absolute inset-x-0 top-[60px] border-b border-hairline bg-card shadow-soft">
+          <ul className="mx-auto grid max-w-[1440px] grid-cols-2 gap-1 px-4 py-3 sm:grid-cols-3">
+            {NAV.map((item) => (
+              <li key={item.id}>
+                <Link
+                  to="/"
+                  hash={item.id}
+                  onClick={() => setOpen(false)}
+                  className="block rounded-md px-3 py-2.5 text-[14px] font-medium text-ink transition-colors duration-200 hover:bg-band"
+                >
+                  {item.label}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      ) : null}
+    </div>
+  );
+}
 
 /** Quiet dot: the page pings the service on load, so the GPU wakes while the visitor reads. */
 function GpuStatus({ className }: { className?: string }) {
@@ -203,8 +250,9 @@ export function SiteHeader({
           <GpuStatus className={studio ? "hidden lg:inline-flex" : "hidden sm:inline-flex"} />
           {studio ? (
             <>
-              <div className="hidden md:block">
+              <div className="hidden items-center gap-1.5 md:flex">
                 <ModelSwitch mode={mode} model={model} />
+                <InfoButton topic="model" />
               </div>
               <Link
                 to="/"
@@ -216,7 +264,10 @@ export function SiteHeader({
               </Link>
             </>
           ) : (
-            <StudioLink className="h-9 px-4 text-[13px]" />
+            <>
+              <StudioLink className="h-9 px-4 text-[13px]" />
+              <MobileNav />
+            </>
           )}
         </div>
       </div>

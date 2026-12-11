@@ -2,22 +2,28 @@ import { ArrowUp, Mic, Minus, Plus, Square } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { cn } from "@/lib/utils";
 import { markGpuReady, useGpuStatus } from "@/lib/gpu-status";
-import { findRoute, routeLength, type Pt } from "@/lib/sheet-svg";
-import { SheetImage, useGeometry, usePrefersReducedMotion } from "@/components/sheet-view";
+import { SheetImage } from "@/components/sheet-view";
+import { InfoButton } from "@/components/info";
+import { Connector } from "./connector";
 import {
   ApiError,
   FALLBACK_SHEETS,
   MODELS,
   PROMPTS,
+  answerFocus,
+  boxColor,
   getJson,
+  keepTags,
   modelLabel,
   normalizeGraph,
   parseSheets,
   postJson,
+  replaceTag,
   toWavBase64,
   type GraphResult,
   type ModelKey,
   type SheetInfo,
+  type Suggestion,
   type TagLocation,
 } from "./api";
 import { SAMPLE_TRAP } from "./sample-data";
@@ -28,7 +34,8 @@ const TIMEOUT_MS = 240_000;
 const MAX_SECONDS = 30;
 const FOCUS_ZOOM = 2.2;
 
-type Shown = { result: GraphResult; live: boolean; asked: string };
+/** `question` is the typed question behind the answer, or null when it was spoken. */
+type Shown = { result: GraphResult; live: boolean; asked: string; question: string | null };
 /** What the canvas should fly to; `nonce` makes a repeated click fly again. */
 type Focus = { sheetId: string; tags: string[]; nonce: number };
 
@@ -47,14 +54,17 @@ function target(locations: TagLocation[], tags: string[] | null, current: string
 
 export function AgentDesk({ model }: { model: ModelKey }) {
   const gpu = useGpuStatus();
-  const reduced = usePrefersReducedMotion();
   const [sheets, setSheets] = useState<SheetInfo[]>(() => [...FALLBACK_SHEETS].sort(byNumber));
   const [text, setText] = useState<string>(PROMPTS[2].question);
   const [shown, setShown] = useState<Shown>(() => ({
     result: normalizeGraph(SAMPLE_TRAP),
     live: false,
     asked: PROMPTS[2].question,
+    question: PROMPTS[2].question,
   }));
+  // Tags whose curved links are drawn: the hovered trace step or answer tag, else the one last clicked.
+  const [hoverLink, setHoverLink] = useState<string[] | null>(null);
+  const [stickyLink, setStickyLink] = useState<string[] | null>(null);
   const [sheetId, setSheetId] = useState<string>(() => shown.result.sheetIds[0] ?? "0");
   const [focus, setFocus] = useState<Focus | null>(() => {
     const t = target(shown.result.locations, null, sheetId, shown.result.sheetIds);
@@ -102,7 +112,6 @@ export function AgentDesk({ model }: { model: ModelKey }) {
   const pz = usePanZoom(content, (width) =>
     width >= 1024 ? { l: 24, r: 416, t: 76, b: 212 } : { l: 12, r: 12, t: 64, b: 16 },
   );
-  const geo = useGeometry(sheetId);
   const here = result.locations.filter((l) => l.sheetId === sheetId);
 
   // Fly to the focused tags once the sheet is on the canvas; a sheet picked by hand is shown whole.
@@ -154,10 +163,16 @@ export function AgentDesk({ model }: { model: ModelKey }) {
     try {
       const next = normalizeGraph(await postJson("/api/graph/run", { model: MODELS[model].id, ...body }, controller.signal));
       markGpuReady();
-      setShown({ result: next, live: true, asked });
+      setShown({ result: next, live: true, asked, question: "question" in body ? body.question : null });
       setRun((n) => n + 1);
-      // The answer arrived: show the first matched sheet and zoom onto its located tags.
-      if (!flyTo(next.locations, null, next.sheetIds)) {
+      setHoverLink(null);
+      setStickyLink(null);
+      // The answer arrived: open the sheet that holds the first answer tag and zoom onto it.
+      const at = answerFocus(next);
+      if (at) {
+        setSheetId(at.sheetId);
+        setFocus((f) => ({ ...at, nonce: (f?.nonce ?? 0) + 1 }));
+      } else {
         const first = next.sheetIds[0];
         if (first) pickSheet(first);
       }
@@ -174,6 +189,17 @@ export function AgentDesk({ model }: { model: ModelKey }) {
   const send = () => {
     const question = text.trim();
     if (question) void ask({ question }, question);
+  };
+  /** The engineer confirms a suggested tag: it replaces the typo and the question runs again. */
+  const confirm = (g: Suggestion) => {
+    const base = shown.question ?? text;
+    const question = replaceTag(base, g.queried, g.tag);
+    if (question === base) {
+      setText(g.tag);
+      return;
+    }
+    setText(question);
+    void ask({ question }, question);
   };
 
   const record = async () => {
@@ -216,24 +242,16 @@ export function AgentDesk({ model }: { model: ModelKey }) {
     setRecording(true);
   };
 
-  // Routes follow the real pipes of the sheet on the canvas; an abstention draws none.
-  const tone = result.abstain ? "var(--amber)" : "var(--cypress)";
+  const voiceOn = model === "e4b";
+  // Curved links run from the first located tag of the step to the others on this sheet.
+  const linkTags = hoverLink ?? stickyLink ?? [];
+  const linkHere = linkTags
+    .map((tag) => here.find((l) => l.tag === tag))
+    .filter((l): l is TagLocation => l !== undefined)
+    .filter((l, i, all) => all.indexOf(l) === i);
+  const rectOf = (l: TagLocation) => ({ x: l.bbox[0], y: l.bbox[1] * ky, w: l.bbox[2] - l.bbox[0], h: (l.bbox[3] - l.bbox[1]) * ky });
   const origin = result.askedTags[0];
-  const pairs: [string, string][] = result.abstain
-    ? []
-    : result.path
-      ? [result.path]
-      : origin
-        ? result.tags.slice(0, 4).map((tag): [string, string] => [origin, tag])
-        : [];
-  const lines: Pt[][] = [];
-  if (geo) {
-    for (const [from, to] of pairs) {
-      if (!here.some((l) => l.tag === from) || !here.some((l) => l.tag === to)) continue;
-      const pts = findRoute(geo, from, to);
-      if (pts && pts.length > 1) lines.push(pts);
-    }
-  }
+  const withOrigin = (tag: string) => (origin && origin !== tag ? [origin, tag] : [tag]);
   const { x, y, k } = pz.view;
   const answering = modelLabel(result.model);
 
@@ -241,19 +259,21 @@ export function AgentDesk({ model }: { model: ModelKey }) {
     <div className={cn(CARD, "w-full max-w-[760px] p-3")}>
       <div className="flex flex-wrap gap-1.5">
         {PROMPTS.map((p) => (
-          <button
-            key={p.label}
-            type="button"
-            disabled={busy || recording}
-            aria-pressed={text === p.question}
-            onClick={() => setText(p.question)}
-            className={cn(
-              "h-7 rounded-full border px-3 font-mono text-[11px] transition-colors duration-200 disabled:opacity-60",
-              text === p.question ? "border-cypress bg-cypress-tint text-cypress" : "border-hairline text-ink hover:bg-band",
-            )}
-          >
-            {p.label}
-          </button>
+          <span key={p.label} className="inline-flex items-center gap-1">
+            <button
+              type="button"
+              disabled={busy || recording}
+              aria-pressed={text === p.question}
+              onClick={() => setText(p.question)}
+              className={cn(
+                "h-7 whitespace-nowrap rounded-full border px-3 font-mono text-[11px] transition-colors duration-200 disabled:opacity-60",
+                text === p.question ? "border-cypress bg-cypress-tint text-cypress" : "border-hairline text-ink hover:bg-band",
+              )}
+            >
+              {p.label}
+            </button>
+            <InfoButton topic={p.info} className="mr-1.5" />
+          </span>
         ))}
       </div>
       <div className="mt-2.5 grid grid-cols-[minmax(0,1fr)_auto] items-end gap-3">
@@ -290,16 +310,28 @@ export function AgentDesk({ model }: { model: ModelKey }) {
               <ArrowUp className="size-4" />
             </button>
           )}
-          <span className="relative flex size-11 items-center justify-center">
+          <span
+            className="relative flex size-11 items-center justify-center"
+            {...(voiceOn ? {} : { title: "Voice requires CAI-1-E4B (native audio_tower). Switch to CAI-1-E4B to use voice." })}
+          >
             {recording ? <span aria-hidden="true" className="rec-ring absolute inset-0 rounded-full bg-cypress" /> : null}
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || !voiceOn}
               aria-pressed={recording}
               aria-label={recording ? "Stop and send the recording" : "Ask by voice"}
-              title="Voice questions go straight to the CAI-1-E4B audio_tower"
+              title={
+                voiceOn
+                  ? "Speak directly to CAI-1-E4B audio_tower, no Whisper ASR"
+                  : "Voice requires CAI-1-E4B (native audio_tower). Switch to CAI-1-E4B to use voice."
+              }
               onClick={() => (recording ? recorder.current?.stop() : void record())}
-              className="relative flex size-11 items-center justify-center rounded-full bg-cypress text-primary-foreground transition-colors duration-200 hover:bg-cypress-hover disabled:opacity-40"
+              className={cn(
+                "relative flex size-11 items-center justify-center rounded-full transition-colors duration-200",
+                voiceOn
+                  ? "bg-cypress text-primary-foreground hover:bg-cypress-hover disabled:opacity-40"
+                  : "cursor-not-allowed bg-hairline text-ink-muted",
+              )}
             >
               {recording ? <Square className="size-3.5 fill-current" /> : <Mic className="size-[18px]" />}
             </button>
@@ -315,7 +347,7 @@ export function AgentDesk({ model }: { model: ModelKey }) {
   );
 
   return (
-    <div className="bg-band lg:relative lg:h-full">
+    <div className="bg-band pb-[72px] lg:relative lg:h-full lg:pb-0">
       <div className="relative h-[58dvh] min-h-[380px] lg:absolute lg:inset-0 lg:h-auto lg:min-h-0">
         {/* Canvas: the original drawing, with every located tag marked */}
         <div
@@ -333,18 +365,9 @@ export function AgentDesk({ model }: { model: ModelKey }) {
           >
             <SheetImage id={sheetId} alt={`${info?.code ?? `Sheet ${sheetId}`} original drawing`} />
             <svg key={`${run}:${sheetId}`} viewBox={`0 0 1000 ${content.h}`} className="pointer-events-none absolute inset-0 size-full overflow-visible" aria-hidden="true">
-              {lines.map((pts, i) => {
-                const d = pts.map((p, j) => `${j === 0 ? "M" : "L"}${p[0]} ${p[1]}`).join(" ");
-                return (
-                  <g key={i}>
-                    <path d={d} fill="none" stroke={tone} strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-                    {reduced ? null : (
-                      <circle r={5 / Math.max(k, 0.5)} fill={tone}>
-                        <animateMotion dur={`${Math.max(2.4, routeLength(pts) / 70).toFixed(1)}s`} repeatCount="indefinite" path={d} />
-                      </circle>
-                    )}
-                  </g>
-                );
+              {linkHere.slice(1).map((l) => {
+                const from = linkHere[0];
+                return from ? <Connector key={l.tag} a={rectOf(from)} b={rectOf(l)} color={boxColor(from)} px={1 / k} /> : null;
               })}
               {here.map((l, i) => {
                 const m = 5;
@@ -353,6 +376,7 @@ export function AgentDesk({ model }: { model: ModelKey }) {
                 const bw = l.bbox[2] - l.bbox[0] + m * 2;
                 const bh = (l.bbox[3] - l.bbox[1]) * ky + m * 2;
                 const c = Math.min(8, bw / 3, bh / 3);
+                const tone = boxColor(l);
                 return (
                   <g key={`${l.tag}:${i}`}>
                     <rect x={bx} y={by} width={bw} height={bh} fill="none" stroke={tone} strokeWidth={1.5} vectorEffect="non-scaling-stroke" className="reticle-pulse" />
@@ -371,11 +395,8 @@ export function AgentDesk({ model }: { model: ModelKey }) {
             {here.map((l, i) => (
               <span
                 key={`${l.tag}:${i}`}
-                className={cn(
-                  "pointer-events-none absolute -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-full border bg-card px-2 py-0.5 font-mono text-[10.5px] font-medium text-ink shadow-sm",
-                  result.abstain ? "border-amber" : "border-cypress",
-                )}
-                style={{ left: `${(l.bbox[0] + l.bbox[2]) / 20}%`, top: `calc(${l.bbox[1] / 10}% - ${5 * k + 6}px)` }}
+                className="pointer-events-none absolute -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-full border bg-card px-2 py-0.5 font-mono text-[10.5px] font-medium text-ink shadow-sm"
+                style={{ borderColor: boxColor(l), left: `${(l.bbox[0] + l.bbox[2]) / 20}%`, top: `calc(${l.bbox[1] / 10}% - ${5 * k + 6}px)` }}
               >
                 {l.tag}
               </span>
@@ -443,7 +464,7 @@ export function AgentDesk({ model }: { model: ModelKey }) {
       {/* Execution trace */}
       <aside
         aria-label="Execution trace"
-        className="m-3 mt-0 flex flex-col overflow-hidden rounded-lg border border-hairline bg-card shadow-soft lg:absolute lg:inset-y-3 lg:right-3 lg:m-0 lg:w-[380px]"
+        className="m-3 mt-0 flex flex-col overflow-hidden rounded-lg border border-hairline bg-card shadow-soft lg:absolute lg:bottom-[72px] lg:right-3 lg:top-3 lg:m-0 lg:w-[380px]"
       >
         <div className="flex items-center justify-between gap-3 border-b border-hairline px-4 py-3">
           <p className="font-mono text-[10.5px] font-medium uppercase tracking-[0.16em] text-ink-muted">
@@ -455,7 +476,7 @@ export function AgentDesk({ model }: { model: ModelKey }) {
         <div className="min-h-0 flex-1 overflow-y-auto p-3" aria-live="polite">
           {running ? (
             <div>
-              <p className="break-words text-[13.5px] leading-relaxed text-ink">{running.asked}</p>
+              <p className="break-words text-[13.5px] leading-relaxed text-ink">{keepTags(running.asked)}</p>
               <span className="relative mt-4 block h-[3px] overflow-hidden rounded-full bg-hairline" aria-hidden="true">
                 <span className="progress-sweep absolute inset-y-0 left-0 w-2/5 rounded-full bg-cypress" />
               </span>
@@ -476,7 +497,7 @@ export function AgentDesk({ model }: { model: ModelKey }) {
             <div key={run}>
               <p className="mb-3 break-words text-[13px] leading-relaxed text-ink-muted">
                 {live ? null : <span className="font-medium text-ink">Saved run, shown until you send one. </span>}
-                {shown.asked}
+                {keepTags(shown.asked)}
               </p>
               <ol className="space-y-2">
                 {result.turns.map((turn, i) => {
@@ -487,7 +508,14 @@ export function AgentDesk({ model }: { model: ModelKey }) {
                         type="button"
                         disabled={!can}
                         title={can ? "Show this step on the drawing" : undefined}
-                        onClick={() => flyTo(result.locations, turn.tags, result.sheetIds, turn.sheetId ?? sheetId)}
+                        onPointerEnter={() => setHoverLink(turn.tags)}
+                        onPointerLeave={() => setHoverLink(null)}
+                        onFocus={() => setHoverLink(turn.tags)}
+                        onBlur={() => setHoverLink(null)}
+                        onClick={() => {
+                          setStickyLink(turn.tags);
+                          flyTo(result.locations, turn.tags, result.sheetIds, turn.sheetId ?? sheetId);
+                        }}
                         className="block w-full rounded-md px-3 py-2.5 text-left transition-colors duration-200 enabled:hover:bg-band"
                       >
                         <span className="block break-words text-ink-muted">
@@ -519,7 +547,7 @@ export function AgentDesk({ model }: { model: ModelKey }) {
                 )}
               >
                 <p className={cn("font-mono text-[11px] font-medium tracking-[0.08em]", result.abstain ? "text-amber" : "text-cypress")}>
-                  {result.abstain ? "ABSTAIN · INSUFFICIENT_DATA" : "VERIFIED ANSWER"}
+                  {result.abstain ? "ABSTAIN · INSUFFICIENT_DATA" : "ANSWER · FROM TOOL OUTPUT"}
                 </p>
                 <p className="mt-2 break-words text-[14px] font-medium leading-snug text-ink">
                   {result.abstain
@@ -537,9 +565,14 @@ export function AgentDesk({ model }: { model: ModelKey }) {
                             type="button"
                             disabled={!located([tag])}
                             title={located([tag]) ? "Show this tag on the drawing" : undefined}
-                            onClick={() => flyTo(result.locations, [tag], result.sheetIds)}
+                            onPointerEnter={() => setHoverLink(withOrigin(tag))}
+                            onPointerLeave={() => setHoverLink(null)}
+                            onClick={() => {
+                              setStickyLink(withOrigin(tag));
+                              flyTo(result.locations, [tag], result.sheetIds);
+                            }}
                             className={cn(
-                              "rounded-full border bg-card px-2.5 py-0.5 font-mono text-[11px] font-medium text-ink transition-colors duration-200 enabled:hover:bg-band",
+                              "whitespace-nowrap rounded-full border bg-card px-2.5 py-0.5 font-mono text-[11px] font-medium text-ink transition-colors duration-200 enabled:hover:bg-band",
                               result.abstain ? "border-amber-line" : "border-cypress-line",
                             )}
                           >
@@ -550,6 +583,23 @@ export function AgentDesk({ model }: { model: ModelKey }) {
                     </ul>
                   ) : null;
                 })()}
+                {result.abstain && result.suggestions.length > 0 ? (
+                  <p className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[12.5px] text-ink" data-testid="suggestions">
+                    Did you mean:
+                    {result.suggestions.map((g) => (
+                      <button
+                        key={`${g.tag}:${g.sheetId ?? ""}`}
+                        type="button"
+                        title={`Ask again with ${g.tag} instead of ${g.queried}`}
+                        onClick={() => confirm(g)}
+                        className="whitespace-nowrap rounded-full border border-amber-line bg-card px-2.5 py-0.5 font-mono text-[11px] font-medium text-ink transition-colors duration-200 hover:border-cypress hover:bg-cypress-tint"
+                      >
+                        {g.tag}
+                        {g.sheetId ? ` · S${g.sheetId.padStart(2, "0")}` : ""}
+                      </button>
+                    ))}
+                  </p>
+                ) : null}
                 {result.abstain ? (
                   <pre className="mt-2.5 whitespace-pre-wrap break-words rounded border border-amber-line bg-card px-2.5 py-2 font-mono text-[10.5px] leading-relaxed text-ink">
                     {result.finalJson}

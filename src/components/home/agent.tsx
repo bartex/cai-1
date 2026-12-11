@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { useState, type CSSProperties } from "react";
 import { cn } from "@/lib/utils";
 import { SheetMini, type SheetMark, type Tone } from "@/components/sheet-view";
+import { keepTags } from "@/components/studio/api";
 import { Reveal, Section, SectionHead, SURFACE } from "./primitives";
 
 type Scenario = {
@@ -30,7 +31,7 @@ const SCENARIOS: Scenario[] = [
       { tool: "get_node", args: 'sheet_id="0", tag="MSIV-1402"', result: "valve · sheet 0 · PID 140-1" },
     ],
     abstain: false,
-    verdict: "VERIFIED · MSIV-1402 (count: 1)",
+    verdict: "ANSWER · MSIV-1402 (count: 1)",
     detail: "One isolation valve sits on the process line from PT-14087.",
     sheets: [
       {
@@ -109,7 +110,7 @@ export function Agent() {
       <Reveal>
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <p className="min-w-0 text-[clamp(1.15rem,2vw,1.4rem)] font-medium leading-snug tracking-[-0.01em] text-ink">
-            “{s.question}”
+            “{keepTags(s.question)}”
             <span className="ml-3 whitespace-nowrap font-mono text-[11px] font-normal text-ink-muted">{s.id}</span>
           </p>
           <div className="flex shrink-0 flex-wrap gap-0.5 self-start rounded-lg border border-hairline bg-card p-0.5" role="group" aria-label="Scenario">
@@ -120,7 +121,7 @@ export function Agent() {
                 aria-pressed={i === index}
                 onClick={() => setIndex(i)}
                 className={cn(
-                  "h-8 rounded-md px-3 text-[12.5px] font-medium transition-colors duration-200",
+                  "h-8 whitespace-nowrap rounded-md px-3 text-[12.5px] font-medium transition-colors duration-200",
                   i === index ? "bg-ink text-primary-foreground" : "text-ink hover:bg-band",
                 )}
               >
@@ -153,7 +154,7 @@ export function Agent() {
               {s.verdict}
             </p>
             <p className="mt-0.5 font-mono text-[10.5px] text-ink-muted">CAI-1-E4B · {s.steps.length} tool calls</p>
-            <p className="mt-2 text-[13.5px] font-medium leading-snug text-ink">{s.detail}</p>
+            <p className="mt-2 text-[13.5px] font-medium leading-snug text-ink">{keepTags(s.detail)}</p>
           </li>
         </ol>
 
@@ -168,7 +169,7 @@ export function Agent() {
             ))}
           </div>
           <p className="border-t border-hairline px-4 py-3 text-[13.5px] leading-relaxed text-ink-muted">
-            {s.note}{" "}
+            {keepTags(s.note)}{" "}
             <span className={cn("font-medium", s.abstain ? "text-amber" : "text-cypress")}>{s.closing}</span>
           </p>
         </div>

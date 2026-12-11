@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { ModelSwitch, SiteHeader } from "@/components/site-header";
+import { InfoButton } from "@/components/info";
 import { Digitizer } from "@/components/studio/digitizer";
 import { AgentDesk } from "@/components/studio/agent-desk";
 
@@ -33,8 +34,9 @@ function Studio() {
   return (
     <div className="flex h-dvh flex-col bg-band text-ink">
       <SiteHeader variant="studio" mode={mode} model={model} />
-      <div className="border-b border-hairline bg-card px-3 py-2 md:hidden">
+      <div className="flex items-center gap-2 border-b border-hairline bg-card px-3 py-2 md:hidden">
         <ModelSwitch mode={mode} model={model} wide />
+        <InfoButton topic="model" />
       </div>
       <main className="relative min-h-0 flex-1 overflow-y-auto lg:overflow-hidden">
         <h1 className="sr-only">CAI-1 Live Studio: {agent ? "Plant Graph and Voice Agent" : "P&ID Digitizer"}</h1>

@@ -88,6 +88,8 @@
   --color-amber-line: var(--amber-line);
   --color-cypress-line: var(--cypress-line);
   --color-wave: var(--wave);
+  --color-ochre: var(--ochre);
+  --color-slate: var(--slate);
   --shadow-soft: var(--elev-soft);
   --shadow-lift: var(--elev-lift);
   --font-sans: "Roboto", ui-sans-serif, system-ui, sans-serif;
@@ -148,6 +150,8 @@
   --amber-tint: oklch(0.9786 0.0164 79.35); /* #FEF7EC */
   --amber-line: oklch(0.8958 0.0555 78.60); /* #F1D9B4 */
   --cypress-line: oklch(0.8083 0.0402 138.17); /* #B4C7AE */
+  --ochre: oklch(0.5020 0.1008 73.60); /* #8A5A12 equipment boxes */
+  --slate: oklch(0.4872 0.0257 250.46); /* #55616E off-page boxes */
   --wave: oklch(0.8604 0.0124 247.97); /* #CBD2D9 unplayed waveform */
 }
 
@@ -234,18 +238,27 @@
   background: linear-gradient(90deg, var(--band) 0%, var(--band) 44%, transparent 67%);
 }
 
-/* A hairline that drifts slowly down a photo or drawing. */
-@keyframes scan-drift {
-  0% { top: 0%; opacity: 0; }
-  6% { opacity: 1; }
-  94% { opacity: 1; }
-  100% { top: 100%; opacity: 0; }
+/* Optical scan while a read is in flight: a glowing line sweeps the zone, its corner brackets breathe. */
+@keyframes scan-sweep {
+  from { top: 0%; }
+  to { top: 100%; }
 }
-@utility scan-line {
-  animation: scan-drift 14s linear infinite;
+@utility scan-sweep {
+  box-shadow: 0 0 10px 2px color-mix(in oklab, var(--cypress) 45%, transparent);
+  animation: scan-sweep 1.6s linear infinite;
   @media (prefers-reduced-motion: reduce) {
     animation: none;
-    opacity: 0;
+    display: none;
+  }
+}
+@keyframes bracket-pulse {
+  from { opacity: 1; }
+  to { opacity: 0.45; }
+}
+@utility bracket-pulse {
+  animation: bracket-pulse 0.9s ease-in-out infinite alternate;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
   }
 }
 

@@ -32,12 +32,16 @@ use the editor.
 ## Project rules
 - Benchmark chart PNGs live in `public/charts/` and are referenced as `/charts/<file>` (user asked for this location).
 - Photos and drawings the pages show live in `public/images/` and are referenced as `/images/<file>` (user asked for this location; do not move them to asset pointers).
-- All colors are tokens in `src/styles.css` (`ink`, `rule`, `hairline`, `band`, `card`, `paper`, `cypress`, `navy`, `amber` and their `-tint`/`-line` surfaces); components use token classes only, so the palette can change in one place.
+- All colors are tokens in `src/styles.css` (`ink`, `rule`, `hairline`, `band`, `card`, `paper`, `cypress`, `navy`, `ochre`, `slate`, `amber` and their `-tint`/`-line` surfaces); components use token classes only, so the palette can change in one place.
 - One light palette for every route: there is no dark scope, so never add dark classes or a second token set (user ruled out dark mode).
 - Scroll reveals use the `Reveal` primitive and motion is CSS keyframes in `src/styles.css` (no animation library), each with a `prefers-reduced-motion` fallback.
 - `/studio` code lives in `src/components/studio/`; every service response is normalized in `api.ts` before a component reads it, because the service returns loosely typed JSON. The Studio mode is the `mode` search param on the route, so the header toggle is plain links. The Studio model is the `model` search param the same way (`MODELS` in `api.ts`); reads are cached per model.
 - Real answers saved from the service live in `src/components/studio/sample-data.ts` and feed both the home X-ray and the Studio's first view, so nothing shown before a live run is invented.
-- Every sheet on screen is the original PNG from the service (`sheetImageUrl` / `SheetImage`), never a rendered SVG. The saved SVG copies in `public/images/sheets/` are read only as pipe geometry by `src/lib/sheet-svg.ts` (`useGeometry`), so highlighted routes come from `findRoute` over the real pipes, never hand-placed lines.
+- Every sheet on screen is the original PNG from the service (`sheetImageUrl` / `SheetImage`), never a rendered SVG. The saved SVG copies in `public/images/sheets/` are read only as pipe geometry by `src/lib/sheet-svg.ts` for the small home sheets (`SheetMini`); the Studio draws no routes, only `Connector` curves (`src/components/studio/connector.tsx`) between located boxes.
+- Box colours come from `boxColor` / `CLASS_COLOR` in `api.ts`, so every drawing uses the same class colours.
+- `parseScan` dedupes objects and builds the result summary (service `summary`, else `summarize`); split region reads go through `splitCrop` and `mergeScans`, so components never count or merge detections themselves.
+- `postJson` retries one transient failure itself; components must not add their own retry loops.
+- The `?` explanations live in `src/components/info.tsx` (`INFO`, `InfoButton`), one place for all modal copy.
 - GPU status is one shared store in `src/lib/gpu-status.ts` (header dot, run notes, silent wake-up ping), so no component fetches `/health` itself.
 - `SiteHeader` (`src/components/site-header.tsx`) is the single header for every route; each route renders it itself with its variant.
 - Home page sections live in `src/components/home/`; shared primitives (`Section`, `SectionHead`, `Metrics`, `Rich`, `Reveal`) in `src/components/home/primitives.tsx`. `Rich` renders backtick spans as mono code, so copy keeps its tags inline.

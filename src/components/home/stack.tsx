@@ -121,8 +121,7 @@ export function SiteFooter() {
         <div className="flex flex-col gap-5 py-8 lg:flex-row lg:items-center lg:justify-between">
           <p className="text-[14px] leading-relaxed text-ink">
             Team lead: <span className="font-medium">@bartdarebel</span> · Built for the{" "}
-            <span className="font-bold">White Circle Halo Competition</span>{" "}
-            <span className="font-mono text-[11.5px] text-ink-muted">(ft-gemma + white-circle, modal, nebius, lovable)</span>
+            <span className="font-bold">White Circle Halo Competition</span>
           </p>
           <ul className="flex flex-wrap gap-x-6 gap-y-2 font-mono text-[12px]">
             {FOOTER_LINKS.map(([label, href]) => (
@@ -139,8 +138,8 @@ export function SiteFooter() {
             ))}
           </ul>
         </div>
-        <p className="border-t border-hairline py-5 font-mono text-[11px] text-ink-muted">
-          Gemma is a trademark of Google LLC.
+        <p className="border-t border-hairline pb-[72px] pt-5 font-mono text-[11px] leading-relaxed text-ink-muted sm:pr-40">
+          Gemma is a trademark of Google LLC. · Drawings: PID2Graph OPEN100, CC BY-SA 4.0, evaluation only.
         </p>
       </div>
     </footer>

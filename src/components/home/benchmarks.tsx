@@ -125,7 +125,7 @@ export function Benchmarks() {
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 md:grid-cols-2">
         {FIGURES.map((fig, i) => (
           <Reveal key={fig.src} delay={(i % 2) * 120}>
-            <figure>
+            <figure className="overflow-hidden rounded-xl border border-hairline bg-card shadow-soft transition-shadow duration-300 hover:shadow-lift">
               <button
                 type="button"
                 onClick={(e) => {
@@ -133,7 +133,7 @@ export function Benchmarks() {
                   setOpen(i);
                 }}
                 aria-label={`Zoom ${fig.label}: ${fig.title}`}
-                className="block w-full cursor-zoom-in rounded-xl border border-hairline bg-card p-3 shadow-soft transition-shadow duration-300 hover:shadow-lift focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cypress"
+                className="block w-full cursor-zoom-in bg-card focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cypress"
               >
                 <img
                   src={fig.src}
@@ -142,10 +142,10 @@ export function Benchmarks() {
                   height={690}
                   loading="lazy"
                   decoding="async"
-                  className="h-auto w-full rounded-md"
+                  className="h-auto w-full"
                 />
               </button>
-              <figcaption className="mt-3 px-1">
+              <figcaption className="border-t border-hairline px-4 py-3">
                 <p className="flex items-baseline gap-2.5 text-[14px] text-ink">
                   <span className="shrink-0 font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-cypress">
                     {fig.label}

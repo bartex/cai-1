@@ -9,7 +9,7 @@ export function Rich({ children, codeClassName }: { children: string; codeClassN
         i % 2 === 1 ? (
           <code
             key={i}
-            className={cn("font-mono text-[0.9em] font-medium tabular-nums", codeClassName ?? "text-ink")}
+            className={cn("font-mono text-[0.9em] font-medium tabular-nums", codeClassName ?? "text-ink", part.length <= 30 && "whitespace-nowrap")}
           >
             {part}
           </code>
@@ -80,7 +80,7 @@ export const SURFACE = "rounded-xl border border-hairline bg-card shadow-soft";
 export function Section({ id, children }: { id?: string; children: ReactNode }) {
   return (
     <section {...(id ? { id } : {})} className="scroll-mt-[60px] border-t border-hairline">
-      <div className="mx-auto max-w-[1440px] px-5 py-20 lg:px-12 lg:py-24">{children}</div>
+      <div className="mx-auto max-w-[1440px] px-5 py-[72px] lg:px-12">{children}</div>
     </section>
   );
 }

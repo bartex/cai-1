@@ -9,9 +9,9 @@ const METRICS = [
 
 // Inspection cards, in the photo's own pixel grid (1344 x 756) so each reticle stays on its pipe.
 const HUD = [
-  { tag: "PT-14087", badge: "READ", lines: ["TRANSMITTER", "SHEET 0 · PID 140-1"], card: [1096, 316], at: [1228, 482], amber: false },
+  { tag: "PT-14087", badge: "READ", lines: ["TRANSMITTER", "SHEET 0 · PID 140-1"], card: [1064, 316], at: [1228, 482], amber: false },
   { tag: "MSIV-1402", badge: "READ", lines: ["ISOLATION", "7 HOPS FROM PT-14087"], card: [1000, 150], at: [1031, 367], amber: false },
-  { tag: "ABSTAIN GUARD", badge: "TRAP", lines: ["0 OF 36 TRAPS GUESSED", "3 SEEDS"], card: [1040, 612], at: [938, 586], amber: true },
+  { tag: "ABSTAIN GUARD", badge: "TRAP", lines: ["0 OF 36 TRAPS GUESSED", "3 SEEDS"], card: [1040, 540], at: [938, 586], amber: true },
 ] as const;
 const CARD_W = 226;
 const CARD_H = 84;
@@ -43,6 +43,8 @@ function Hud() {
               vectorEffect="non-scaling-stroke"
             />
             <circle cx={x} cy={y} r={4} fill="var(--card)" stroke={tone} strokeWidth={1.5} />
+            {/* The card shrinks to 90% on narrower screens, around the point its leader touches. */}
+            <g className="max-[1280px]:scale-90" style={{ transformOrigin: `${fromX}px ${fromY}px` }}>
             <rect x={cx} y={cy} width={CARD_W} height={CARD_H} rx={3} fill="var(--card)" stroke="var(--hairline)" />
             <line x1={cx} y1={cy + 38} x2={cx + CARD_W} y2={cy + 38} stroke="var(--hairline)" />
             <text x={cx + 14} y={cy + 25} className="fill-ink font-mono text-[14px] font-medium">
@@ -71,6 +73,7 @@ function Hud() {
                 {line}
               </text>
             ))}
+            </g>
           </g>
         );
       })}
@@ -92,7 +95,6 @@ export function Hero() {
           className="absolute inset-0 size-full object-cover object-right"
         />
         <Hud />
-        <span aria-hidden="true" className="scan-line absolute inset-x-0 hidden h-px bg-card/60 lg:block" />
       </div>
       <div aria-hidden="true" className="hero-scrim pointer-events-none absolute inset-0 hidden lg:block" />
 

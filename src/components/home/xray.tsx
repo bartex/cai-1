@@ -1,51 +1,44 @@
-import { useMemo, useRef, useState, type PointerEvent } from "react";
+import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { cn } from "@/lib/utils";
-import { sheetHeight } from "@/components/sheet-view";
+import { SheetImage, sheetHeight } from "@/components/sheet-view";
 import { XmlView } from "@/components/xml-view";
-import { parseScan, sheetImageUrl, xmlBlockFor, xmlLines } from "@/components/studio/api";
+import { OPEN100_CREDIT, boxColor, parseScan, xmlBlockFor, xmlLines } from "@/components/studio/api";
 import { SAMPLE_SHEET0, SAMPLE_SHEET6, SAMPLE_SHEET7 } from "@/components/studio/sample-data";
 import { Metrics, Reveal, Section, SectionHead, SURFACE } from "./primitives";
 
 // Real CAI-1-E4B reads of three OPEN100 sheets, saved from the live service.
 const SHEETS = (
   [
-    ["7", "Sheet 07 · Aux Cooling", "PID 210-1 aux cooling water system", SAMPLE_SHEET7],
-    ["0", "Sheet 00 · Main Steam", "PID 140-1 main steam system", SAMPLE_SHEET0],
-    ["6", "Sheet 06 · Reactor Coolant", "PID 100-2 reactor coolant system", SAMPLE_SHEET6],
+    ["0", "S00 · Main Steam", "PID 140-1 main steam system", SAMPLE_SHEET0],
+    ["7", "S07 · Aux Cooling", "PID 210-1 aux cooling water system", SAMPLE_SHEET7],
+    ["6", "S06 · Reactor Coolant", "PID 100-2 reactor coolant system", SAMPLE_SHEET6],
   ] as const
 ).map(([id, label, name, sample]) => {
   const scan = parseScan(sample);
   const lines = xmlLines(scan.dexpiXml);
-  const height = sheetHeight(id);
-  const k = height / 1000; // boxes arrive in a 0 to 1000 grid on both axes
   return {
     id,
     label,
     name,
-    height,
-    count: scan.objects.length,
+    height: sheetHeight(id),
     lines,
     blocks: scan.objects.map((o) => xmlBlockFor(lines, o.bbox)),
+    // Boxes arrive in a 0 to 1000 grid on both axes, so they map straight to percentages.
     boxes: scan.objects.map((o) => ({
       tag: o.tag,
+      color: boxColor(o),
       review: o.review,
-      x: o.bbox[0],
-      y: o.bbox[1] * k,
-      w: o.bbox[2] - o.bbox[0],
-      h: (o.bbox[3] - o.bbox[1]) * k,
+      x: o.bbox[0] / 10,
+      y: o.bbox[1] / 10,
+      w: (o.bbox[2] - o.bbox[0]) / 10,
+      h: (o.bbox[3] - o.bbox[1]) / 10,
     })),
   };
 });
-type Sheet = (typeof SHEETS)[number];
+const DEFAULT_SHEET = 1;
 const BASE_OUTPUT = '{"ask_expert": true, "objects": []}';
-
-const LENS_R = 74;
-const ZOOM = 1.6;
-/** The lens starts on the first tagged symbol the model read, never on a blank margin. */
-const startAt = (sheet: Sheet | undefined): [number, number] => {
-  const b = sheet?.boxes[0];
-  return b ? [b.x + b.w / 2, b.y + b.h / 2] : [500, (sheet?.height ?? 667) / 2];
-};
+const CHIP =
+  "absolute top-3 max-w-[calc(100%-1.5rem)] truncate rounded-md border border-hairline bg-card px-2.5 py-1.5 font-mono text-[10.5px] text-ink shadow-sm";
 
 const METRICS = [
   { value: "0.0% → 61.6%", label: "Symbols found", note: "Gate 1 BBox F1 · OPEN100 · 3 seeds" },
@@ -54,63 +47,36 @@ const METRICS = [
 ];
 
 export function Xray() {
-  const [index, setIndex] = useState(0);
-  const sheet = SHEETS[index] ?? SHEETS[0];
-  const [mode, setMode] = useState<"cai" | "base">("cai");
-  const [lens, setLens] = useState<[number, number]>(() => startAt(SHEETS[0]));
-  const [active, setActive] = useState<number | null>(0);
-  const svg = useRef<SVGSVGElement>(null);
-  const cai = mode === "cai";
-  const boxes = useMemo(() => sheet?.boxes ?? [], [sheet]);
-  const height = sheet?.height ?? 667;
-
-  const open = (i: number) => {
-    const next = SHEETS[i];
-    if (!next) return;
-    setIndex(i);
-    setActive(next.boxes.length > 0 ? 0 : null);
-    setLens(startAt(next));
-  };
-
-  const move = (e: PointerEvent<SVGSVGElement>) => {
-    const el = svg.current;
-    const ctm = el?.getScreenCTM();
-    if (!el || !ctm) return;
-    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
-    const x = Math.min(1000, Math.max(0, p.x));
-    const y = Math.min(height, Math.max(0, p.y));
-    setLens([x, y]);
-    const hit = boxes.findIndex((b) => x >= b.x - 5 && x <= b.x + b.w + 5 && y >= b.y - 5 && y <= b.y + b.h + 5);
-    if (hit >= 0) setActive(hit);
-  };
-
-  const focus = (i: number) => {
-    const b = boxes[i];
-    if (!b) return;
-    setActive(i);
-    setLens([b.x + b.w / 2, b.y + b.h / 2]);
-  };
-
+  const [index, setIndex] = useState(DEFAULT_SHEET);
+  const [split, setSplit] = useState(50);
+  const [active, setActive] = useState<number | null>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const dragging = useRef(false);
+  const sheet = SHEETS[index] ?? SHEETS[DEFAULT_SHEET];
   if (!sheet) return null;
-  const href = sheetImageUrl(sheet.id);
-  const [lx, ly] = lens;
-  const drawBoxes = (faint: boolean) =>
-    boxes.map((b, i) => (
-      <rect
-        key={i}
-        x={b.x}
-        y={b.y}
-        width={b.w}
-        height={b.h}
-        fill={!faint && active === i ? "color-mix(in oklab, var(--cypress) 14%, transparent)" : "none"}
-        stroke={b.review ? "var(--amber)" : "var(--cypress)"}
-        strokeWidth={faint ? 1 : 1.5}
-        opacity={faint ? 0.4 : 1}
-        {...(b.review ? { strokeDasharray: "3 2" } : {})}
-        vectorEffect="non-scaling-stroke"
-      />
-    ));
-  const on = active === null ? null : boxes[active];
+
+  const moveTo = (clientX: number) => {
+    const r = stage.current?.getBoundingClientRect();
+    if (r && r.width > 0) setSplit(Math.min(100, Math.max(0, ((clientX - r.left) / r.width) * 100)));
+  };
+  const handle = {
+    onPointerDown: (e: PointerEvent<HTMLDivElement>) => {
+      dragging.current = true;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      moveTo(e.clientX);
+    },
+    onPointerMove: (e: PointerEvent<HTMLDivElement>) => {
+      if (dragging.current) moveTo(e.clientX);
+    },
+    onPointerUp: () => (dragging.current = false),
+    onPointerCancel: () => (dragging.current = false),
+    onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      e.preventDefault();
+      setSplit((s) => Math.min(100, Math.max(0, s + (e.key === "ArrowLeft" ? -5 : 5))));
+    },
+  };
+  const on = active === null ? undefined : sheet.boxes[active];
 
   return (
     <Section id="xray">
@@ -121,16 +87,23 @@ export function Xray() {
       />
       <Reveal>
         <div className={cn(SURFACE, "overflow-hidden")}>
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline px-3 py-2.5">
-            <div className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg border border-hairline bg-card p-0.5" role="group" aria-label="Sheet shown">
+          <div className="border-b border-hairline px-3 py-2.5">
+            <div
+              className="flex w-fit max-w-full snap-x snap-mandatory items-center gap-0.5 overflow-x-auto rounded-lg border border-hairline bg-card p-0.5"
+              role="group"
+              aria-label="Sheet shown"
+            >
               {SHEETS.map((s, i) => (
                 <button
                   key={s.id}
                   type="button"
                   aria-pressed={i === index}
-                  onClick={() => open(i)}
+                  onClick={() => {
+                    setIndex(i);
+                    setActive(null);
+                  }}
                   className={cn(
-                    "h-8 shrink-0 whitespace-nowrap rounded-md px-3 text-[12.5px] font-medium transition-colors duration-200",
+                    "h-8 shrink-0 snap-start whitespace-nowrap rounded-md px-3 text-[12.5px] font-medium transition-colors duration-200",
                     i === index ? "bg-ink text-primary-foreground" : "text-ink hover:bg-band",
                   )}
                 >
@@ -138,118 +111,101 @@ export function Xray() {
                 </button>
               ))}
             </div>
-            <div className="flex items-center gap-0.5 rounded-full border border-hairline bg-card p-0.5" role="group" aria-label="Model shown in the lens">
-              {(
-                [
-                  ["cai", "CAI-1-E4B"],
-                  ["base", "Base Gemma 4"],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  aria-pressed={mode === key}
-                  onClick={() => setMode(key)}
-                  className={cn(
-                    "h-8 rounded-full px-3.5 text-[12.5px] font-medium transition-colors duration-200",
-                    mode === key ? "bg-cypress text-primary-foreground" : "text-ink hover:bg-band",
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
           </div>
           <div className="grid grid-cols-[minmax(0,1fr)] lg:grid-cols-[minmax(0,1fr)_380px]">
-          <div className="relative bg-paper" style={{ aspectRatio: `1000 / ${height}` }}>
-            <p className="absolute inset-0 flex items-center justify-center font-mono text-[11px] text-ink-muted">Loading original drawing</p>
-            <svg
-              ref={svg}
-              viewBox={`0 0 1000 ${height}`}
-              preserveAspectRatio="xMidYMid meet"
-              className="absolute inset-0 size-full cursor-crosshair touch-pan-y select-none"
-              onPointerMove={move}
-              onPointerDown={move}
-              role="img"
-              aria-label={`Original OPEN100 sheet ${sheet.id}, ${sheet.name}, with a movable inspection lens`}
-            >
-              <defs>
-                <clipPath id="xray-lens">
-                  <circle cx={lx} cy={ly} r={LENS_R} />
-                </clipPath>
-              </defs>
-              <image key={sheet.id} href={href} x={0} y={0} width={1000} height={height} />
-              <rect x={0} y={0} width={1000} height={height} fill="var(--paper)" opacity={0.45} />
-              {cai ? drawBoxes(true) : null}
-              <g clipPath="url(#xray-lens)">
-                <g transform={`translate(${lx} ${ly}) scale(${ZOOM}) translate(${-lx} ${-ly})`}>
-                  <rect x={0} y={0} width={1000} height={height} fill="var(--paper)" />
-                  <image key={sheet.id} href={href} x={0} y={0} width={1000} height={height} />
-                  {cai ? drawBoxes(false) : null}
-                  {cai && on ? (
-                    <g>
-                      <rect
-                        x={on.x + on.w / 2 - (on.tag.length * 3.3 + 6)}
-                        y={on.y - 15}
-                        width={on.tag.length * 6.6 + 12}
-                        height={12}
-                        rx={6}
-                        fill="var(--card)"
-                        stroke={on.review ? "var(--amber)" : "var(--cypress)"}
-                        strokeWidth={1}
-                        vectorEffect="non-scaling-stroke"
-                      />
-                      <text x={on.x + on.w / 2} y={on.y - 6} textAnchor="middle" className="fill-ink font-mono text-[9px] font-medium">
-                        {on.tag}
-                      </text>
-                    </g>
-                  ) : null}
-                </g>
-              </g>
-              <circle
-                cx={lx}
-                cy={ly}
-                r={LENS_R}
-                fill="none"
-                stroke="var(--cypress)"
-                strokeWidth={1.5}
-                vectorEffect="non-scaling-stroke"
-                style={{ filter: "drop-shadow(0 4px 10px rgb(26 36 48 / 0.14))" }}
-              />
-            </svg>
-
-            <p className="absolute bottom-3 left-3 max-w-[calc(100%-1.5rem)] rounded-md border border-hairline bg-card px-2.5 py-1.5 font-mono text-[10.5px] text-ink-muted">
-              {cai ? `Move the lens over the original ${sheet.label}` : `Base Gemma 4 on every tile: ${BASE_OUTPUT}`}
-            </p>
-          </div>
-
-          <div className="flex min-w-0 flex-col border-t border-hairline lg:border-l lg:border-t-0">
-            <div className="flex items-center justify-between gap-3 border-b border-hairline px-4 py-3">
-              <p className="font-mono text-[11.5px] font-medium text-ink">
-                DEXPI XML <span className="text-ink-muted">· {cai ? "valid" : "nothing to export"}</span>
-              </p>
-              <span
-                className={cn(
-                  "rounded border px-2 py-0.5 font-mono text-[10px] font-medium",
-                  cai ? "border-cypress-line bg-cypress-tint text-cypress" : "border-amber-line bg-amber-tint text-amber",
-                )}
+            <div className="min-w-0">
+              <div
+                ref={stage}
+                data-testid="curtain"
+                className="relative select-none overflow-hidden bg-paper"
+                style={{ aspectRatio: `1000 / ${sheet.height}` }}
               >
-                {cai ? `${sheet.count} elements` : "ask_expert true"}
-              </span>
-            </div>
-            {cai ? (
-              <XmlView key={sheet.id} lines={sheet.lines} blocks={sheet.blocks} active={active} onActive={focus} className="h-[260px] lg:h-auto lg:flex-1 lg:basis-0" />
-            ) : (
-              <div className="flex h-[260px] flex-col justify-center gap-3 px-5 lg:h-auto lg:flex-1">
-                <pre className="whitespace-pre-wrap rounded-md border border-amber-line bg-amber-tint px-3 py-2.5 font-mono text-[12px] text-ink">
-                  {BASE_OUTPUT}
-                </pre>
-                <p className="text-[13.5px] leading-relaxed text-ink-muted">
-                  The base model asks for an expert on every tile and returns no symbols, so there is no XML to export.
-                </p>
+                <SheetImage key={sheet.id} id={sheet.id} alt={`Original OPEN100 sheet ${sheet.id}, ${sheet.name}`} />
+
+                {/* Left of the handle: the raw drawing, as the base model leaves it */}
+                <div className="pointer-events-none absolute inset-0" style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}>
+                  <p className={cn(CHIP, "left-3")}>Base Gemma 4 E4B · 0 symbols · ask_expert: true</p>
+                </div>
+
+                {/* Right of the handle: the same drawing with what CAI-1-E4B read */}
+                <div className="absolute inset-0" style={{ clipPath: `inset(0 0 0 ${split}%)` }} onPointerLeave={() => setActive(null)}>
+                  {sheet.boxes.map((b, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      aria-label={`Tag ${b.tag}`}
+                      onPointerEnter={() => setActive(i)}
+                      onFocus={() => setActive(i)}
+                      onClick={() => setActive(i)}
+                      className={cn("absolute border-2", b.review && "border-dashed")}
+                      style={{
+                        left: `${b.x}%`,
+                        top: `${b.y}%`,
+                        width: `${b.w}%`,
+                        height: `${b.h}%`,
+                        borderColor: b.color,
+                        background: `color-mix(in oklab, ${b.color} ${active === i ? 24 : 12}%, transparent)`,
+                      }}
+                    />
+                  ))}
+                  {on ? (
+                    <span
+                      data-testid="xray-pill"
+                      className="pointer-events-none absolute -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-full border bg-card px-2 py-0.5 font-mono text-[10.5px] font-medium text-ink shadow-sm"
+                      style={{ borderColor: on.color, left: `${on.x + on.w / 2}%`, top: `calc(${on.y}% - 6px)` }}
+                    >
+                      {on.tag}
+                    </span>
+                  ) : null}
+                  <p className={cn(CHIP, "pointer-events-none right-3")}>
+                    CAI-1-E4B · {sheet.boxes.length} symbols
+                  </p>
+                </div>
+
+                {/* The curtain handle */}
+                <div
+                  role="slider"
+                  tabIndex={0}
+                  aria-label="Before and after: drag to compare Base Gemma 4 with CAI-1-E4B"
+                  aria-orientation="horizontal"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(split)}
+                  {...handle}
+                  className="group absolute inset-y-0 w-12 -translate-x-1/2 cursor-ew-resize touch-none outline-hidden"
+                  style={{ left: `${split}%` }}
+                >
+                  <span className="absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 bg-cypress" aria-hidden="true" />
+                  <span
+                    aria-hidden="true"
+                    className="absolute left-1/2 top-1/2 flex size-12 -translate-x-1/2 -translate-y-1/2 items-center justify-center gap-1.5 rounded-full bg-cypress text-[17px] font-medium leading-none text-primary-foreground shadow-lift transition-transform duration-200 group-hover:scale-105 group-focus-visible:ring-2 group-focus-visible:ring-cypress group-focus-visible:ring-offset-2 sm:size-10"
+                  >
+                    <span>‹</span>
+                    <span>›</span>
+                  </span>
+                </div>
               </div>
-            )}
-          </div>
+              <p className="border-t border-hairline px-3 py-2.5 font-mono text-[11px] leading-snug text-ink-muted">{OPEN100_CREDIT}</p>
+            </div>
+
+            <div className="flex min-w-0 flex-col border-t border-hairline lg:border-l lg:border-t-0">
+              <div className="flex items-center justify-between gap-3 border-b border-hairline px-4 py-3">
+                <p className="font-mono text-[11.5px] font-medium text-ink">
+                  DEXPI XML <span className="text-ink-muted">· valid</span>
+                </p>
+                <span className="whitespace-nowrap rounded border border-cypress-line bg-cypress-tint px-2 py-0.5 font-mono text-[10px] font-medium text-cypress">
+                  {sheet.boxes.length} elements
+                </span>
+              </div>
+              <XmlView
+                key={sheet.id}
+                lines={sheet.lines}
+                blocks={sheet.blocks}
+                active={active}
+                onActive={setActive}
+                className="h-[280px] lg:h-auto lg:flex-1 lg:basis-0"
+              />
+            </div>
           </div>
         </div>
       </Reveal>

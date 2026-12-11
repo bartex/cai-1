@@ -163,11 +163,13 @@ export function SheetMini({
             );
           })}
         </svg>
-        {pills.map((pill) => (
+        {pills.map((pill, i) => (
           <span
             key={pill.tag}
             className={cn(
-              "absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-full border bg-card px-1.5 py-px font-mono text-[9px] font-medium leading-[1.5] text-ink",
+              // Neighbouring tags alternate above and below their symbol so pills never stack.
+              i % 2 === 0 ? "-translate-y-[125%]" : "translate-y-[25%]",
+              "absolute -translate-x-1/2 whitespace-nowrap rounded-full border bg-card px-1.5 py-px font-mono text-[9px] font-medium leading-[1.5] text-ink",
               TONE_BORDER[pill.tone],
             )}
             style={{

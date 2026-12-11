@@ -9,9 +9,9 @@ const METRICS = [
 
 // Inspection cards, in the photo's own pixel grid (1344 x 756) so each reticle stays on its pipe.
 const HUD = [
-  { tag: "PT-14087", badge: "READ", lines: ["TRANSMITTER", "SHEET 0 · PID 140-1"], card: [596, 236], at: [813, 385], amber: false },
-  { tag: "MSIV-1402", badge: "READ", lines: ["ISOLATION", "7 HOPS FROM PT-14087"], card: [1092, 196], at: [1031, 367], amber: false },
-  { tag: "ABSTAIN GUARD", badge: "TRAP", lines: ["0 OF 36 TRAPS GUESSED", "3 SEEDS"], card: [1066, 610], at: [905, 588], amber: true },
+  { tag: "PT-14087", badge: "READ", lines: ["TRANSMITTER", "SHEET 0 · PID 140-1"], card: [1096, 316], at: [1228, 482], amber: false },
+  { tag: "MSIV-1402", badge: "READ", lines: ["ISOLATION", "7 HOPS FROM PT-14087"], card: [1000, 150], at: [1031, 367], amber: false },
+  { tag: "ABSTAIN GUARD", badge: "TRAP", lines: ["0 OF 36 TRAPS GUESSED", "3 SEEDS"], card: [1040, 612], at: [938, 586], amber: true },
 ] as const;
 const CARD_W = 226;
 const CARD_H = 84;

@@ -1,6 +1,4 @@
 # Roadmap
-- [x] 2026 visual overhaul of `/`
-- [x] Build `/studio` live workbench (tools A, B, C) against the Modal service
-- [x] Replace every `projects/industrial_gemma` with `projects/cai1`
-- [x] Handle shown as @bartdarebel
-- [ ] Confirm the GitHub repo address (still `github.com/bartex/halo`) with the user
+- [x] Daylight Lightbox refactor of `/` (hero, X-ray, agent, voice, benchmarks, models, stack)
+- [x] Light `/studio`: P&ID Digitizer (full sheets, upload, inspector) and Plant Graph & Voice Agent
+- [ ] Voice recording in the Studio is untested here (no microphone in the sandbox); needs a try by the user

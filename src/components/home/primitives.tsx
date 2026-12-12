@@ -86,7 +86,18 @@ export function Section({ id, children }: { id?: string; children: ReactNode }) 
 }
 
 /** Numbered eyebrow, heading and one plain paragraph. Copy keeps its tags in `backticks`. */
-export function SectionHead({ eyebrow, title, body }: { eyebrow: string; title: string; body?: string }) {
+export function SectionHead({
+  eyebrow,
+  title,
+  body,
+  children,
+}: {
+  eyebrow: string;
+  title: string;
+  body?: string;
+  /** Sits under the intro paragraph, for example a link button. */
+  children?: ReactNode;
+}) {
   const [no, ...rest] = eyebrow.split(" · ");
   return (
     <Reveal className="mb-10">
@@ -102,6 +113,7 @@ export function SectionHead({ eyebrow, title, body }: { eyebrow: string; title: 
           <Rich>{body}</Rich>
         </p>
       ) : null}
+      {children ? <div className="mt-5">{children}</div> : null}
     </Reveal>
   );
 }

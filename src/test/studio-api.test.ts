@@ -3,13 +3,13 @@ import {
   ApiError,
   answerFocus,
   classKind,
-  dedupeObjects,
   encodeWav,
   mergeScans,
   neighbours,
   normalizeGraph,
   parseScan,
   parseSheets,
+  parseXrayReads,
   postJson,
   replaceTag,
   splitCrop,
@@ -98,7 +98,7 @@ describe("Tag positions and scanned zones", () => {
       objects: [],
     });
     expect(region.mode).toBe("region");
-    expect(region.regions).toEqual([{ id: "R1", x: 0.3, y: 0.15, w: 0.22, h: 0.25 }]);
+    expect(region.regions).toEqual([{ id: "R1", x: 0.3, y: 0.15, w: 0.22, h: 0.25, truncated: false, askExpert: false, objectCount: 0 }]);
     expect(parseScan(SAMPLE_SHEET7).regions.map((z) => z.id)).toEqual(["T1", "T2", "T3"]);
   });
 });
@@ -109,8 +109,8 @@ describe("Sheet reads", () => {
   it("keeps full-sheet boxes, tiles and review flags", () => {
     expect(scan.askExpert).toBe(false);
     expect(scan.tilesRead).toBe(3);
-    expect(scan.objects).toHaveLength(22);
-    expect(scan.objects[0]).toEqual({ tag: "PIT-211210", symbolClass: "instrumentation", bbox: [291, 583, 305, 605], tile: "T1", review: false });
+    expect(scan.objects).toHaveLength(23);
+    expect(scan.objects[0]).toMatchObject({ tag: "PIT-210208", symbolClass: "instrumentation", tile: "T1", review: false });
     expect(scan.objects.filter((o) => o.review)).toHaveLength(scan.reviewCount);
     expect(parseScan({ ask_expert: true, objects: [{ tag: "", bbox: [] }] })).toMatchObject({ askExpert: true, objects: [] });
   });
@@ -133,10 +133,10 @@ describe("Sheet reads", () => {
     expect(xmlBlockFor(lines, [1, 2, 3, 4])).toBeNull();
   });
 
-  it("lists a symbol once in the XML view when the read repeats it", () => {
-    expect(scan.dexpiXml.match(/TagName="TE-70213B170213A"/g)).toHaveLength(2);
-    const lines = xmlLines(scan.dexpiXml);
-    expect(lines.filter((l) => l.includes('TagName="TE-70213B170213A"'))).toHaveLength(1);
+  it("lists every element of the export, repeats included", () => {
+    const xml = '<PlantModel>\n  <F ID="IG_001" TagName="A-1">\n    <Extent MinX="1" MinY="2" MaxX="3" MaxY="4" />\n  </F>\n  <F ID="IG_002" TagName="A-1">\n    <Extent MinX="2" MinY="2" MaxX="4" MaxY="4" />\n  </F>\n</PlantModel>';
+    const lines = xmlLines(xml);
+    expect(lines.filter((l) => l.includes('TagName="A-1"'))).toHaveLength(2);
     expect(lines.at(-1)).toBe("</PlantModel>");
   });
 
@@ -147,6 +147,18 @@ describe("Sheet reads", () => {
     });
     expect(totalNodes).toBe(4629);
     expect(sheets[0]).toMatchObject({ id: "7", code: "OPEN100-S07", number: "PID 210-1", title: "Aux Cooling Water System", width: 3194 });
+    expect(sheets[0]?.previewUrl.endsWith("/api/sheet/7/preview")).toBe(true);
+  });
+
+  it("reads the windows a sheet read will scan and the small preview image", () => {
+    const { sheets } = parseSheets({
+      sheets: [{ sheet_id: "7", preview_url: "/api/sheet/7/preview", read_windows: [{ x: 0.1, y: 0.2, w: 0.2, h: 0.3 }, { x: 0.5, y: 0.4, w: 0.2, h: 0.3 }] }],
+    });
+    expect(sheets[0]?.windows).toEqual([
+      { id: "T1", x: 0.1, y: 0.2, w: 0.2, h: 0.3 },
+      { id: "T2", x: 0.5, y: 0.4, w: 0.2, h: 0.3 },
+    ]);
+    expect(sheets[0]?.previewUrl).toMatch(/^https:\/\/.+\/api\/sheet\/7\/preview$/);
   });
 });
 
@@ -186,17 +198,43 @@ describe("Voice", () => {
 });
 
 describe("Repeated detections", () => {
-  const obj = (tag: string, x: number, y: number, review = false) => ({ tag, symbolClass: "instrumentation", bbox: [x, y, x + 14, y + 20] as [number, number, number, number], tile: null, review });
-
-  it("counts the same tag once when its boxes sit close together, whatever the case or spacing", () => {
-    const out = dedupeObjects([obj("RCS-1001", 180, 698), obj(" rcs-1001 ", 184, 700), obj("RCS-1001", 180, 760), obj("RCS-1002", 180, 698)]);
-    expect(out.map((o) => o.tag)).toEqual(["RCS-1001", "RCS-1001", "RCS-1002"]);
+  it("keeps every object the service returns, even the same tag twice", () => {
+    const scan = parseScan({
+      objects: [
+        { tag: "PIT-210208", symbol_class: "instrumentation", bbox: [228, 598, 242, 620] },
+        { tag: "PIT-210208", symbol_class: "instrumentation", bbox: [228, 688, 242, 710] },
+        { tag: "PIT-210208", symbol_class: "instrumentation", bbox: [229, 599, 243, 621] },
+      ],
+      connections: [{ from: "A", to: "B" }, { from: "B", to: "A" }],
+    });
+    expect(scan.objects).toHaveLength(3);
+    expect(scan.connections).toHaveLength(2);
   });
+});
 
-  it("shows the two run-on tags of the saved sheet 07 read once each", () => {
-    const tags = parseScan(SAMPLE_SHEET7).objects.map((o) => o.tag);
-    expect(tags.filter((t) => t === "TE-70213B170213A")).toHaveLength(1);
-    expect(tags.filter((t) => t === "TE-170214A")).toHaveLength(1);
+describe("Home X-ray reads", () => {
+  it("reads one full-sheet read per sheet with its tile count and merged duplicates", () => {
+    const reads = parseXrayReads({
+      "7": {
+        sheet_code: "OPEN100-S07",
+        model: "bartdarebel/cai-1-26b-a4b",
+        tiles_scanned: 12,
+        recorded_object_count: 3,
+        dropped_connections: 1,
+        objects: [
+          { tag: "A-1", symbol_class: "tank", bbox: [1, 2, 3, 4], review: false },
+          { tag: "A-1", symbol_class: "tank", bbox: [500, 2, 503, 4], review: false },
+        ],
+        connections: [],
+        dexpi_xml: "<PlantModel />",
+        summary: { status: "verified", headline: "OPEN100-S07: 2 tags (0 to review) and 0 connections read from 12 tiles.", total_tags: 2, findings: [] },
+      },
+      note: "not a read",
+    });
+    expect(Object.keys(reads)).toEqual(["7"]);
+    expect(reads["7"]).toMatchObject({ sheetId: "7", code: "OPEN100-S07", tilesRead: 12, recorded: 3, droppedConnections: 1 });
+    expect(reads["7"]?.objects).toHaveLength(2);
+    expect(reads["7"]?.summary.headline).toBe("OPEN100-S07: 2 tags (0 to review) and 0 connections read from 12 tiles.");
   });
 });
 
@@ -219,7 +257,7 @@ describe("Region reads", () => {
     expect(splitCrop([0, 0, 800, 400])).toBeNull();
   });
 
-  it("merges the sub-box reads, counting a tag seen by two of them once", () => {
+  it("joins the sub-box reads as returned", () => {
     const part = (tag: string, x: number, id: string) =>
       parseScan({
         mode: "region",
@@ -237,29 +275,56 @@ describe("Region reads", () => {
           `  <F ID="IG_002" TagName="PIT-1">\n    <Extent MinX="300" MinY="300" MaxX="314" MaxY="320" />\n  </F>\n</PlantModel>`,
       });
     const merged = mergeScans([part("V-1", 100, "a"), part("V-2", 500, "b")]);
-    expect(merged.objects.map((o) => o.tag)).toEqual(["V-1", "PIT-1", "V-2"]);
+    expect(merged.objects.map((o) => o.tag)).toEqual(["V-1", "PIT-1", "V-2", "PIT-1"]);
     expect(merged.regions.map((r) => r.id)).toEqual(["R1", "R2"]);
     expect(merged.latency).toBe(20);
-    expect(merged.summary).toMatchObject({ totalTags: 3, totalConnections: 2, status: "verified", dexpiValid: true });
-    expect(merged.dexpiXml.match(/TagName="PIT-1"/g)).toHaveLength(1);
+    expect(merged.summary).toMatchObject({ totalTags: 4, totalConnections: 2, status: "verified", dexpiValid: true });
+    expect(merged.dexpiXml.match(/TagName="PIT-1"/g)).toHaveLength(2);
     expect(merged.dexpiXml).toContain('ID="R2_IG_001" TagName="V-2"');
   });
 });
 
 describe("Result summary", () => {
-  it("is worked out from the tags when the answer carries none", () => {
-    const s = parseScan(SAMPLE_SHEET7).summary;
+  it("is worked out from the tags only when the answer carries none", () => {
+    const s = parseScan({
+      sheet_id: "3",
+      objects: [
+        { tag: "TE-1", symbol_class: "instrumentation", bbox: [1, 2, 3, 4], review: true },
+        { tag: "V-1", symbol_class: "valve", bbox: [5, 6, 7, 8] },
+      ],
+      connections: [{ from: "TE-1", to: "V-1" }],
+      dexpi_xml: "<PlantModel />",
+    }).summary;
     expect(s).toMatchObject({
-      totalTags: 22,
+      totalTags: 2,
       reviewTags: 1,
-      totalConnections: 15,
-      counts: { instrument: 13, valve: 2, equipment: 7, offpage: 0 },
+      totalConnections: 1,
+      counts: { instrument: 1, valve: 1, equipment: 0, offpage: 0 },
       dexpiValid: true,
       status: "review",
-      headline: "22 tags read on OPEN100-S07",
+      headline: "2 tags read on OPEN100-S03",
       findings: [],
     });
     expect(parseScan({ ask_expert: true, objects: [], sheet_id: "3" }).summary).toMatchObject({ status: "abstain", headline: "0 tags read on OPEN100-S03" });
+  });
+
+  it("shows the saved sheet 07 read with the service's own headline and every finding", () => {
+    const scan = parseScan(SAMPLE_SHEET7);
+    expect(scan.summary.headline).toBe("OPEN100-S07: 23 tags (3 to review) and 15 connections read from 3 windows.");
+    expect(scan.summary.totalTags).toBe(scan.objects.length);
+    expect(scan.summary.findings).toHaveLength(4);
+    expect(scan.regions.map((r) => r.objectCount)).toEqual([11, 7, 5]);
+  });
+
+  it("keeps the service summary even when its total differs from the objects, and flags a truncated window", () => {
+    const scan = parseScan({
+      sheet_id: "7",
+      objects: [{ tag: "TE-1", symbol_class: "instrumentation", bbox: [1, 2, 3, 4] }],
+      scanned_regions: [{ tile_id: "T2", placement: { x: 0.1, y: 0.1, w: 0.2, h: 0.2 }, truncated: true, ask_expert: false, object_count: 30 }],
+      summary: { total_tags: 30, status: "review", headline: "OPEN100-S07: 30 tags read from 1 window; 1 hit the output limit.", findings: [] },
+    });
+    expect(scan.summary.headline).toBe("OPEN100-S07: 30 tags read from 1 window; 1 hit the output limit.");
+    expect(scan.regions[0]).toMatchObject({ id: "T2", truncated: true, objectCount: 30 });
   });
 
   it("uses the summary the service sends", () => {
@@ -280,7 +345,7 @@ describe("Result summary", () => {
     }).summary;
     expect(s.headline).toBe("OPEN100-S07: 1 tag read from 1 window.");
     expect(s.counts.instrument).toBe(1);
-    expect(s.findings).toEqual(["a", "b", "c", "d"]);
+    expect(s.findings).toEqual(["a", "b", "c", "d", "e"]);
   });
 });
 
@@ -317,33 +382,18 @@ describe("Did you mean", () => {
   });
 });
 
-describe("Service hiccups", () => {
+describe("Service failures", () => {
   afterEach(() => vi.unstubAllGlobals());
   const reply = (status: number, body: string) => new Response(body, { status });
 
-  it("retries a 503 once and then succeeds", async () => {
-    const fetchMock = vi.fn().mockResolvedValueOnce(reply(503, "restarting")).mockResolvedValueOnce(reply(200, '{"ok":true}'));
-    vi.stubGlobal("fetch", fetchMock);
-    vi.useFakeTimers();
-    const job = postJson("/api/graph/run", {}, new AbortController().signal);
-    await vi.advanceTimersByTimeAsync(1500);
-    await expect(job).resolves.toEqual({ ok: true });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    vi.useRealTimers();
-  });
-
-  it("gives up after the second failure and does not retry a 400", async () => {
-    vi.useFakeTimers();
-    const twice = vi.fn().mockRejectedValue(new TypeError("network"));
-    vi.stubGlobal("fetch", twice);
-    const job = postJson("/api/pid/analyze", {}, new AbortController().signal).catch((e: unknown) => e);
-    await vi.advanceTimersByTimeAsync(1500);
-    expect(await job).toBeInstanceOf(ApiError);
-    expect(twice).toHaveBeenCalledTimes(2);
-    const once = vi.fn().mockResolvedValue(reply(400, "bad"));
-    vi.stubGlobal("fetch", once);
+  it("never retries on its own: a 503 or a network error fails after one request", async () => {
+    const down = vi.fn().mockResolvedValue(reply(503, "restarting"));
+    vi.stubGlobal("fetch", down);
+    await expect(postJson("/api/graph/run", {}, new AbortController().signal)).rejects.toBeInstanceOf(ApiError);
+    expect(down).toHaveBeenCalledTimes(1);
+    const offline = vi.fn().mockRejectedValue(new TypeError("network"));
+    vi.stubGlobal("fetch", offline);
     await expect(postJson("/api/pid/analyze", {}, new AbortController().signal)).rejects.toBeInstanceOf(ApiError);
-    expect(once).toHaveBeenCalledTimes(1);
-    vi.useRealTimers();
+    expect(offline).toHaveBeenCalledTimes(1);
   });
 });

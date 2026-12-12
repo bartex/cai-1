@@ -1,26 +1,32 @@
-import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { cn } from "@/lib/utils";
 import { SheetImage, sheetHeight } from "@/components/sheet-view";
 import { XmlView } from "@/components/xml-view";
-import { OPEN100_CREDIT, boxColor, parseScan, xmlBlockFor, xmlLines } from "@/components/studio/api";
-import { SAMPLE_SHEET0, SAMPLE_SHEET6, SAMPLE_SHEET7 } from "@/components/studio/sample-data";
+import {
+  OPEN100_CREDIT,
+  boxColor,
+  getJson,
+  modelLabel,
+  parseXrayReads,
+  xmlBlockFor,
+  xmlLines,
+  type ScanResult,
+} from "@/components/studio/api";
 import { Metrics, Reveal, Section, SectionHead, SURFACE } from "./primitives";
 
-// Real CAI-1-E4B reads of three OPEN100 sheets, saved from the live service.
+// The three OPEN100 sheets of the demo; their full-sheet reads come from the live service.
 const SHEETS = (
   [
-    ["0", "S00 · Main Steam", "PID 140-1 main steam system", SAMPLE_SHEET0],
-    ["7", "S07 · Aux Cooling", "PID 210-1 aux cooling water system", SAMPLE_SHEET7],
-    ["6", "S06 · Reactor Coolant", "PID 100-2 reactor coolant system", SAMPLE_SHEET6],
+    ["0", "S00 · Main Steam", "PID 140-1 main steam system"],
+    ["7", "S07 · Aux Cooling", "PID 210-1 aux cooling water system"],
+    ["6", "S06 · Reactor Coolant", "PID 100-2 reactor coolant system"],
   ] as const
-).map(([id, label, name, sample]) => {
-  const scan = parseScan(sample);
+).map(([id, label, name]) => ({ id, label, name, height: sheetHeight(id) }));
+
+/** Everything the stage and the XML pane draw for one read, exactly as the service returned it. */
+function view(scan: ScanResult) {
   const lines = xmlLines(scan.dexpiXml);
   return {
-    id,
-    label,
-    name,
-    height: sheetHeight(id),
     lines,
     blocks: scan.objects.map((o) => xmlBlockFor(lines, o.bbox)),
     // Boxes arrive in a 0 to 1000 grid on both axes, so they map straight to percentages.
@@ -34,11 +40,41 @@ const SHEETS = (
       h: (o.bbox[3] - o.bbox[1]) / 10,
     })),
   };
-});
+}
+const NOTHING: ReturnType<typeof view> = { lines: [], blocks: [], boxes: [] };
+
+/**
+ * The full-sheet reads: the copy saved from the service shows at once, and the live
+ * `/api/xray/reads` answer replaces it when it arrives. If the live fetch fails the saved copy stays.
+ */
+function useXrayReads(): Record<string, ScanResult> {
+  const [reads, setReads] = useState<Record<string, ScanResult>>({});
+  useEffect(() => {
+    const controller = new AbortController();
+    let live = false;
+    const take = (data: unknown, fromService: boolean) => {
+      const next = parseXrayReads(data);
+      if (Object.keys(next).length === 0 || (live && !fromService)) return;
+      live = live || fromService;
+      setReads(next);
+    };
+    fetch("/data/xray-reads.json", { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: unknown) => take(data, false))
+      .catch(() => undefined);
+    getJson("/api/xray/reads", controller.signal).then(
+      (data) => take(data, true),
+      () => undefined,
+    );
+    return () => controller.abort();
+  }, []);
+  return reads;
+}
+
 const DEFAULT_SHEET = 1;
 const BASE_OUTPUT = '{"ask_expert": true, "objects": []}';
 const CHIP =
-  "absolute top-3 max-w-[calc(100%-1.5rem)] truncate rounded-md border border-hairline bg-card px-2.5 py-1.5 font-mono text-[10.5px] text-ink shadow-sm";
+  "absolute max-w-[calc(100%-1.5rem)] truncate rounded-md border border-hairline bg-card px-2.5 py-1.5 font-mono text-[10.5px] text-ink shadow-sm";
 
 const METRICS = [
   { value: "0.0% → 61.6%", label: "Symbols found", note: "Gate 1 BBox F1 · OPEN100 · 3 seeds" },
@@ -52,8 +88,13 @@ export function Xray() {
   const [active, setActive] = useState<number | null>(null);
   const stage = useRef<HTMLDivElement>(null);
   const dragging = useRef(false);
+  const reads = useXrayReads();
   const sheet = SHEETS[index] ?? SHEETS[DEFAULT_SHEET];
+  const scan = sheet ? reads[sheet.id] : undefined;
+  const { lines, blocks, boxes } = useMemo(() => (scan ? view(scan) : NOTHING), [scan]);
   if (!sheet) return null;
+  const model = scan ? modelLabel(scan.model) : "CAI-1";
+  const merged = scan && scan.recorded !== null ? scan.recorded - scan.objects.length : 0;
 
   const moveTo = (clientX: number) => {
     const r = stage.current?.getBoundingClientRect();
@@ -76,7 +117,7 @@ export function Xray() {
       setSplit((s) => Math.min(100, Math.max(0, s + (e.key === "ArrowLeft" ? -5 : 5))));
     },
   };
-  const on = active === null ? undefined : sheet.boxes[active];
+  const on = active === null ? undefined : boxes[active];
 
   return (
     <Section id="xray">
@@ -124,12 +165,15 @@ export function Xray() {
 
                 {/* Left of the handle: the raw drawing, as the base model leaves it */}
                 <div className="pointer-events-none absolute inset-0" style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}>
-                  <p className={cn(CHIP, "left-3")}>Base Gemma 4 E4B · 0 symbols · ask_expert: true</p>
+                  <p className={cn(CHIP, "left-3 top-3")}>
+                    <span className="md:hidden">Base · 0</span>
+                    <span className="hidden md:inline">Base Gemma 4 E4B · 0 symbols · ask_expert: true</span>
+                  </p>
                 </div>
 
-                {/* Right of the handle: the same drawing with what CAI-1-E4B read */}
+                {/* Right of the handle: the same drawing with the full-sheet read */}
                 <div className="absolute inset-0" style={{ clipPath: `inset(0 0 0 ${split}%)` }} onPointerLeave={() => setActive(null)}>
-                  {sheet.boxes.map((b, i) => (
+                  {boxes.map((b, i) => (
                     <button
                       key={i}
                       type="button"
@@ -157,8 +201,18 @@ export function Xray() {
                       {on.tag}
                     </span>
                   ) : null}
-                  <p className={cn(CHIP, "pointer-events-none right-3")}>
-                    CAI-1-E4B · {sheet.boxes.length} symbols
+                  {/* Phones: this chip sits bottom right, so the two chips never meet. */}
+                  <p data-testid="xray-chip" className={cn(CHIP, "pointer-events-none bottom-3 right-3 md:bottom-auto md:top-3")}>
+                    {scan ? (
+                      <>
+                        <span className="md:hidden">CAI-1 · {boxes.length}</span>
+                        <span className="hidden md:inline">
+                          {`${model} · ${boxes.length} symbols${scan.tilesRead === null ? "" : ` · ${scan.tilesRead} tiles`}`}
+                        </span>
+                      </>
+                    ) : (
+                      "Loading the saved read"
+                    )}
                   </p>
                 </div>
 
@@ -166,7 +220,7 @@ export function Xray() {
                 <div
                   role="slider"
                   tabIndex={0}
-                  aria-label="Before and after: drag to compare Base Gemma 4 with CAI-1-E4B"
+                  aria-label={`Before and after: drag to compare Base Gemma 4 with ${model}`}
                   aria-orientation="horizontal"
                   aria-valuemin={0}
                   aria-valuemax={100}
@@ -185,22 +239,28 @@ export function Xray() {
                   </span>
                 </div>
               </div>
+              {scan ? (
+                <p data-testid="xray-headline" className="border-t border-hairline px-3 py-2.5 text-[13px] leading-snug text-ink-muted">
+                  {scan.summary.headline}
+                  {merged > 0 ? ` (${merged} ${merged === 1 ? "duplicate" : "duplicates"} merged)` : ""}
+                </p>
+              ) : null}
               <p className="border-t border-hairline px-3 py-2.5 font-mono text-[11px] leading-snug text-ink-muted">{OPEN100_CREDIT}</p>
             </div>
 
             <div className="flex min-w-0 flex-col border-t border-hairline lg:border-l lg:border-t-0">
               <div className="flex items-center justify-between gap-3 border-b border-hairline px-4 py-3">
-                <p className="font-mono text-[11.5px] font-medium text-ink">
+                <p className="min-w-0 truncate font-mono text-[11.5px] font-medium text-ink">
                   DEXPI XML <span className="text-ink-muted">· valid</span>
                 </p>
-                <span className="whitespace-nowrap rounded border border-cypress-line bg-cypress-tint px-2 py-0.5 font-mono text-[10px] font-medium text-cypress">
-                  {sheet.boxes.length} elements
+                <span data-testid="xray-badge" className="shrink-0 whitespace-nowrap rounded border border-cypress-line bg-cypress-tint px-2 py-0.5 font-mono text-[10px] font-medium text-cypress">
+                  {boxes.length} elements
                 </span>
               </div>
               <XmlView
                 key={sheet.id}
-                lines={sheet.lines}
-                blocks={sheet.blocks}
+                lines={lines}
+                blocks={blocks}
                 active={active}
                 onActive={setActive}
                 className="h-[280px] lg:h-auto lg:flex-1 lg:basis-0"

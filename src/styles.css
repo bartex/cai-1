@@ -244,7 +244,11 @@
   to { top: 100%; }
 }
 @utility scan-sweep {
-  box-shadow: 0 0 10px 2px color-mix(in oklab, var(--cypress) 45%, transparent);
+  /* A 2px line with a 24px soft glow band trailing above it. */
+  height: 26px;
+  margin-top: -24px;
+  border-bottom: 2px solid var(--cypress);
+  background: linear-gradient(to bottom, transparent, color-mix(in oklab, var(--cypress) 30%, transparent));
   animation: scan-sweep 1.6s linear infinite;
   @media (prefers-reduced-motion: reduce) {
     animation: none;

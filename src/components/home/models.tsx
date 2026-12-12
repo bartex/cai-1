@@ -94,18 +94,21 @@ function ModelCard({ model }: { model: Model }) {
             </div>
           ))}
         </dl>
+        {/* Phones: 72px under the link keeps it clear of the Lovable badge. */}
+        <div className="pb-[72px] sm:pb-0">
         <a
           href={`https://huggingface.co/${model.repo}`}
           target="_blank"
           rel="noreferrer"
           className={cn(
-            "mt-5 inline-flex items-center gap-2 self-start border-b border-rule pb-0.5 font-mono text-[12px] font-medium transition-colors hover:border-current",
+            "mt-5 inline-flex items-center gap-2 border-b border-rule pb-0.5 font-mono text-[12px] font-medium transition-colors hover:border-current",
             model.text,
           )}
         >
           huggingface.co/{model.repo}
           <span aria-hidden="true">↗</span>
         </a>
+        </div>
       </div>
     </article>
   );

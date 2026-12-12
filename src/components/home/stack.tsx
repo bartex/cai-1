@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { cn } from "@/lib/utils";
+import { REPORT_URL } from "@/lib/links";
 import { Reveal, Rich, Section, SectionHead, SURFACE } from "./primitives";
 
 function CodeCard({ label, note, code }: { label: string; note: string; code: string }) {
@@ -136,6 +137,16 @@ export function SiteFooter() {
                 </a>
               </li>
             ))}
+            <li>
+              <a
+                href={REPORT_URL}
+                target="_blank"
+                rel="noopener"
+                className="border-b border-rule pb-0.5 text-ink transition-colors hover:border-cypress hover:text-cypress"
+              >
+                Technical Report (PDF) ↗
+              </a>
+            </li>
           </ul>
         </div>
         <p className="border-t border-hairline pb-[72px] pt-5 font-mono text-[11px] leading-relaxed text-ink-muted sm:pr-40">

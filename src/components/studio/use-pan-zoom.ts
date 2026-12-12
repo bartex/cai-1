@@ -25,6 +25,8 @@ export function usePanZoom(content: { w: number; h: number }, pad: (width: numbe
   const viewRef = useRef(view);
   viewRef.current = view;
   const anim = useRef(0);
+  // True while the view is still the fitted one, so a layout change may fit again without undoing a zoom.
+  const untouched = useRef(true);
   const stop = useCallback(() => cancelAnimationFrame(anim.current), []);
   useEffect(() => stop, [stop]);
 
@@ -42,6 +44,7 @@ export function usePanZoom(content: { w: number; h: number }, pad: (width: numbe
     const k = Math.min(a.w / content.w, a.h / content.h);
     stop();
     fitRef.current = k;
+    untouched.current = true;
     setFitK(k);
     setView({ k, x: a.l + (a.w - content.w * k) / 2, y: a.t + (a.h - content.h * k) / 2 });
   }, [area, stop, content.w, content.h]);
@@ -50,6 +53,7 @@ export function usePanZoom(content: { w: number; h: number }, pad: (width: numbe
   const glide = useCallback(
     (to: View) => {
       stop();
+      untouched.current = false;
       if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
         setView(to);
         return;
@@ -94,6 +98,11 @@ export function usePanZoom(content: { w: number; h: number }, pad: (width: numbe
     [area, glide],
   );
 
+  /** Fits again only while the visitor has not zoomed or panned, for when the floating panels change size. */
+  const refit = useCallback(() => {
+    if (untouched.current) fit();
+  }, [fit]);
+
   useLayoutEffect(fit, [fit]);
   useEffect(() => {
     const el = ref.current;
@@ -113,6 +122,7 @@ export function usePanZoom(content: { w: number; h: number }, pad: (width: numbe
   // Zoom keeps the point under the cursor (or between two fingers) where it is.
   const zoomAt = useCallback((px: number, py: number, factor: number) => {
     stop();
+    untouched.current = false;
     setView((v) => {
       const k = clamp(v.k * factor, fitRef.current * 0.5, fitRef.current * 16);
       const r = k / v.k;
@@ -162,6 +172,7 @@ export function usePanZoom(content: { w: number; h: number }, pad: (width: numbe
       // A press only becomes a drag after a few pixels, so a click still reaches a box.
       if (!drag.current.active && drag.current.travelled > 4) {
         drag.current.active = true;
+        untouched.current = false;
         setDragging(true);
         el.setPointerCapture(e.pointerId);
       }
@@ -192,6 +203,7 @@ export function usePanZoom(content: { w: number; h: number }, pad: (width: numbe
     view,
     percent: Math.round((view.k / fitK) * 100),
     fit,
+    refit,
     focusRect,
     panTo,
     zoomBy,

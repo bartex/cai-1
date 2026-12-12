@@ -1,7 +1,17 @@
 import { ArrowUp, Mic, Minus, Plus, Square } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { cn } from "@/lib/utils";
-import { markGpuReady, useGpuStatus } from "@/lib/gpu-status";
+import {
+  WARM_FAILED,
+  WARM_WAIT_TIP,
+  markGpuReady,
+  setRequestPending,
+  startWarmup,
+  useGpuStatus,
+  useSeconds,
+  useWarm,
+  warmingText,
+} from "@/lib/gpu-status";
 import { SheetImage } from "@/components/sheet-view";
 import { InfoButton } from "@/components/info";
 import { Connector } from "./connector";
@@ -73,7 +83,14 @@ export function AgentDesk({ model }: { model: ModelKey }) {
   const [run, setRun] = useState(0);
   const [running, setRunning] = useState<{ startedAt: number; asked: string; voice: boolean } | null>(null);
   const [elapsed, setElapsed] = useState(0);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setErrorText] = useState<string | null>(null);
+  // What the last failed request sent, so the error card can offer a manual Retry.
+  const [retry, setRetry] = useState<{ body: { question: string } | { audio_b64: string }; asked: string } | null>(null);
+  const setError = (text: string | null) => {
+    setErrorText(text);
+    setRetry(null);
+  };
+  const warm = useWarm();
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const abort = useRef<AbortController | null>(null);
@@ -106,6 +123,15 @@ export function AgentDesk({ model }: { model: ModelKey }) {
 
   const { result, live } = shown;
   const busy = running !== null;
+  useEffect(() => {
+    setRequestPending(busy);
+    return () => setRequestPending(false);
+  }, [busy]);
+  // CAI-1-26B-A4B starts on demand: nothing can be sent until its warm-up reports ready.
+  const blocked = model === "26b" && warm.state !== "ready";
+  const warmFailed = blocked && warm.state === "failed";
+  const warmSeconds = useSeconds(warm.startedAt, blocked && warm.state === "warming");
+  const waitTip = blocked ? WARM_WAIT_TIP : undefined;
   const info = sheets.find((s) => s.id === sheetId) ?? null;
   const content = useMemo(() => ({ w: 1000, h: 1000 * (info ? info.height / info.width : 0.667) }), [info]);
   const ky = content.h / 1000; // tag boxes arrive in a 0 to 1000 grid on both axes
@@ -149,7 +175,7 @@ export function AgentDesk({ model }: { model: ModelKey }) {
   const located = (tags: string[]) => result.locations.some((l) => tags.includes(l.tag));
 
   const ask = async (body: { question: string } | { audio_b64: string }, asked: string) => {
-    if (busy) return;
+    if (busy || blocked) return;
     const controller = new AbortController();
     abort.current = controller;
     let timedOut = false;
@@ -177,9 +203,17 @@ export function AgentDesk({ model }: { model: ModelKey }) {
         if (first) pickSheet(first);
       }
     } catch (err) {
-      if (timedOut) setError("No answer within 4 minutes. Try again in a moment.");
-      else if (!controller.signal.aborted)
-        setError(err instanceof ApiError ? err.message : "The run failed unexpectedly. Try again.");
+      const message = timedOut
+        ? "No answer within 4 minutes."
+        : controller.signal.aborted
+          ? null
+          : err instanceof ApiError
+            ? err.message
+            : "The run failed unexpectedly.";
+      if (message) {
+        setErrorText(message);
+        setRetry({ body, asked });
+      }
     } finally {
       window.clearTimeout(timer);
       setRunning(null);
@@ -262,7 +296,8 @@ export function AgentDesk({ model }: { model: ModelKey }) {
           <span key={p.label} className="inline-flex items-center gap-1">
             <button
               type="button"
-              disabled={busy || recording}
+              disabled={busy || recording || blocked}
+              title={waitTip}
               aria-pressed={text === p.question}
               onClick={() => setText(p.question)}
               className={cn(
@@ -303,7 +338,8 @@ export function AgentDesk({ model }: { model: ModelKey }) {
             <button
               type="button"
               onClick={send}
-              disabled={busy || text.trim().length === 0}
+              disabled={busy || blocked || text.trim().length === 0}
+              title={waitTip}
               aria-label="Send question"
               className="flex size-9 items-center justify-center rounded-full border border-rule text-ink transition-colors duration-200 hover:bg-band disabled:opacity-40"
             >
@@ -338,10 +374,44 @@ export function AgentDesk({ model }: { model: ModelKey }) {
           </span>
         </div>
       </div>
+      {blocked && !busy ? (
+        <div className="mt-2" role="status" data-testid="warm-note">
+          {warmFailed ? (
+            <p className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-amber">
+              {WARM_FAILED}
+              <button
+                type="button"
+                onClick={() => startWarmup(MODELS["26b"].id)}
+                className="h-6 rounded-md border border-amber-line bg-amber-tint px-2 text-[10.5px] font-medium text-amber transition-colors duration-200 hover:bg-card"
+              >
+                Retry warm-up
+              </button>
+            </p>
+          ) : (
+            <>
+              <span className="relative block h-[3px] overflow-hidden rounded-full bg-hairline" aria-hidden="true">
+                <span className="progress-sweep absolute inset-y-0 left-0 w-2/5 rounded-full bg-amber" />
+              </span>
+              <p className="mt-1.5 font-mono text-[11px] tabular-nums text-amber">{warmingText(warmSeconds)}</p>
+            </>
+          )}
+        </div>
+      ) : null}
       {error ? (
-        <p role="alert" className="mt-2 text-[12.5px] leading-snug text-amber">
-          {error}
-        </p>
+        <div role="alert" className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md border border-amber-line bg-amber-tint px-3 py-2">
+          <p className="min-w-0 flex-1 basis-48 break-words text-[12.5px] leading-snug text-ink">{error}</p>
+          {retry ? (
+            <button
+              type="button"
+              onClick={() => void ask(retry.body, retry.asked)}
+              disabled={busy || blocked}
+              title={waitTip}
+              className="h-7 shrink-0 rounded-md border border-amber-line bg-card px-3 text-[12px] font-medium text-ink transition-colors duration-200 hover:bg-band disabled:opacity-60"
+            >
+              Retry
+            </button>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );
@@ -473,7 +543,8 @@ export function AgentDesk({ model }: { model: ModelKey }) {
           <span className="shrink-0 font-mono text-[10.5px] text-ink-muted">{busy ? "running" : live ? "live" : "saved run"}</span>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-3" aria-live="polite">
+        {/* 72px under the trace keeps its last controls clear of the Lovable badge. */}
+        <div className="min-h-0 flex-1 overflow-y-auto p-3 pb-[72px]" aria-live="polite">
           {running ? (
             <div>
               <p className="break-words text-[13.5px] leading-relaxed text-ink">{keepTags(running.asked)}</p>

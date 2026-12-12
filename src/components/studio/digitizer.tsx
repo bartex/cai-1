@@ -1,7 +1,17 @@
 import { ChevronDown, Hand, Minus, MousePointer2, Plus, SquareDashedMousePointer, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent } from "react";
 import { cn } from "@/lib/utils";
-import { markGpuReady, useGpuStatus } from "@/lib/gpu-status";
+import {
+  WARM_FAILED,
+  WARM_WAIT_TIP,
+  markGpuReady,
+  setRequestPending,
+  startWarmup,
+  useGpuStatus,
+  useSeconds,
+  useWarm,
+  warmingText,
+} from "@/lib/gpu-status";
 import { SheetImage } from "@/components/sheet-view";
 import { XmlView } from "@/components/xml-view";
 import { InfoButton } from "@/components/info";
@@ -27,14 +37,13 @@ import {
   parseSheets,
   postJson,
   splitCrop,
-  sheetImageUrl,
   xmlBlockFor,
   xmlLines,
   type Box,
   type ClassKind,
   type ModelKey,
   type PidObject,
-  type ScanRegion,
+  type ScannedRegion,
   type ScanResult,
   type SheetInfo,
 } from "./api";
@@ -61,36 +70,74 @@ const matches = (o: PidObject, filter: Filter) =>
 const STATUS_DOT = { verified: "bg-cypress", review: "bg-amber", abstain: "bg-slate" } as const;
 const BRACKET = "bracket-pulse absolute size-3.5 border-cypress";
 
-/** Optical scan over the zones being read: the rest of the sheet dims, a line sweeps each zone. */
-function ScanOverlay({ zones }: { zones: Zone[] }) {
+type Frame = { id: string; zone: Zone };
+/** Usual seconds for one window, per model; the active frame moves on at this pace. */
+const WINDOW_SECONDS: Record<ModelKey, number> = { e4b: 15, "26b": 17 };
+const SHEET_SECONDS = 50;
+const UPLOAD_SECONDS = 25;
+const FINDINGS_KEY = "cai1.findings";
+
+/**
+ * Optical scan while a read is in flight: every window is a dashed frame, the rest of the
+ * sheet dims to 70%, and the window being read gets the sweep and pulsing corner brackets.
+ */
+function ScanOverlay({ frames, active }: { frames: Frame[]; active: number }) {
   return (
     <div className="pointer-events-none absolute inset-0" aria-hidden="true">
       <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="absolute inset-0 size-full">
         <defs>
           <mask id="scan-veil">
             <rect width={1000} height={1000} fill="white" />
-            {zones.map((z, i) => (
-              <rect key={i} x={z.x * 1000} y={z.y * 1000} width={z.w * 1000} height={z.h * 1000} fill="black" />
+            {frames.map((f) => (
+              <rect key={f.id} x={f.zone.x * 1000} y={f.zone.y * 1000} width={f.zone.w * 1000} height={f.zone.h * 1000} fill="black" />
             ))}
           </mask>
         </defs>
-        <rect width={1000} height={1000} fill="var(--paper)" opacity={0.15} mask="url(#scan-veil)" />
+        <rect width={1000} height={1000} fill="var(--paper)" opacity={0.3} mask="url(#scan-veil)" />
       </svg>
-      {zones.map((z, i) => (
-        <div
-          key={i}
-          className="absolute"
-          style={{ left: `${z.x * 100}%`, top: `${z.y * 100}%`, width: `${z.w * 100}%`, height: `${z.h * 100}%` }}
-        >
-          <span className="scan-sweep absolute inset-x-0 h-0.5 bg-cypress" />
-          <span className={cn(BRACKET, "left-0 top-0 border-l-2 border-t-2")} />
-          <span className={cn(BRACKET, "right-0 top-0 border-r-2 border-t-2")} />
-          <span className={cn(BRACKET, "bottom-0 left-0 border-b-2 border-l-2")} />
-          <span className={cn(BRACKET, "bottom-0 right-0 border-b-2 border-r-2")} />
-        </div>
-      ))}
+      {frames.map((f, i) => {
+        const on = i === active;
+        return (
+          <div
+            key={f.id}
+            data-testid="scan-frame"
+            data-state={on ? "reading" : "queued"}
+            className={cn("absolute overflow-hidden border border-dashed", on ? "border-cypress" : "border-slate/60")}
+            style={{ left: `${f.zone.x * 100}%`, top: `${f.zone.y * 100}%`, width: `${f.zone.w * 100}%`, height: `${f.zone.h * 100}%` }}
+          >
+            {on ? (
+              <>
+                <span className="scan-sweep absolute inset-x-0" />
+                <span className={cn(BRACKET, "left-0 top-0 border-l-2 border-t-2")} />
+                <span className={cn(BRACKET, "right-0 top-0 border-r-2 border-t-2")} />
+                <span className={cn(BRACKET, "bottom-0 left-0 border-b-2 border-l-2")} />
+                <span className={cn(BRACKET, "bottom-0 right-0 border-b-2 border-r-2")} />
+              </>
+            ) : null}
+            <span
+              className={cn(
+                "absolute left-1 top-1 whitespace-nowrap rounded-sm px-1 font-mono text-[9.5px] leading-[1.7]",
+                on ? "bg-cypress font-medium text-primary-foreground" : "bg-card/90 text-ink-muted",
+              )}
+            >
+              {f.id} · {on ? "reading" : "queued"}
+            </span>
+          </div>
+        );
+      })}
     </div>
   );
+}
+
+/** What a read window reported: tags found, the output limit, or ask_expert. */
+function regionMark(r: ScannedRegion): { text: string; color: string; label: string } {
+  if (r.truncated) return { text: `${r.id} · output limit`, color: "var(--amber)", label: "border-amber-line bg-amber-tint text-amber" };
+  if (r.askExpert) return { text: `${r.id} · ask_expert`, color: "var(--slate)", label: "border-hairline bg-card text-slate" };
+  return {
+    text: r.objectCount === null ? `Scanned zone ${r.id}` : `${r.id} · ${r.objectCount} ${r.objectCount === 1 ? "tag" : "tags"}`,
+    color: "var(--cypress)",
+    label: "border-cypress-line bg-card text-cypress",
+  };
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -140,10 +187,19 @@ export function Digitizer({ model }: { model: ModelKey }) {
   const [tool, setTool] = useState<Tool>("select");
   const [space, setSpace] = useState(false);
   const [running, setRunning] = useState<number | null>(null);
-  const [zones, setZones] = useState<Zone[]>(WHOLE);
+  const [frames, setFrames] = useState<Frame[]>([]);
+  const [usual, setUsual] = useState(SHEET_SECONDS);
+  // What the last failed run asked for, so the error card can offer a manual Retry.
+  const [retry, setRetry] = useState<{ crop: Box | null } | null>(null);
+  const [findingsOpen, setFindingsOpen] = useState(false);
+  const warm = useWarm();
   const [part, setPart] = useState<[number, number] | null>(null);
   const [elapsed, setElapsed] = useState(0);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setErrorText] = useState<string | null>(null);
+  const setError = (text: string | null) => {
+    setErrorText(text);
+    setRetry(null);
+  };
   const [copied, setCopied] = useState(false);
   const [dropping, setDropping] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
@@ -166,6 +222,23 @@ export function Digitizer({ model }: { model: ModelKey }) {
     return () => controller.abort();
   }, []);
   useEffect(() => () => abort.current?.abort(), []);
+  // The findings toggle remembers its state between reads and visits.
+  useEffect(() => {
+    try {
+      setFindingsOpen(window.localStorage.getItem(FINDINGS_KEY) === "open");
+    } catch {
+      // storage is unavailable: stay collapsed
+    }
+  }, []);
+  const toggleFindings = () => {
+    const next = !findingsOpen;
+    setFindingsOpen(next);
+    try {
+      window.localStorage.setItem(FINDINGS_KEY, next ? "open" : "closed");
+    } catch {
+      // not remembered without storage
+    }
+  };
   useEffect(() => {
     if (running === null) return;
     const id = window.setInterval(() => setElapsed((Date.now() - running) / 1000), 100);
@@ -208,6 +281,15 @@ export function Digitizer({ model }: { model: ModelKey }) {
   const active = MODELS[model];
   const scan = run?.scan;
   const busy = running !== null;
+  useEffect(() => {
+    setRequestPending(busy);
+    return () => setRequestPending(false);
+  }, [busy]);
+  // CAI-1-26B-A4B starts on demand: nothing can be sent until its warm-up reports ready.
+  const blocked = model === "26b" && warm.state !== "ready";
+  const warmFailed = blocked && warm.state === "failed";
+  const warmSeconds = useSeconds(warm.startedAt, blocked && warm.state === "warming");
+  const waitTip = blocked ? WARM_WAIT_TIP : undefined;
   const canRegion = source.kind === "sheet";
   const hand = space || tool === "pan";
   const cropping = tool === "crop" && !space && canRegion && !busy;
@@ -222,11 +304,19 @@ export function Digitizer({ model }: { model: ModelKey }) {
     content,
     (width) => {
       const t = (topRef.current?.offsetHeight ?? 110) + 24;
-      const b = (bottomRef.current?.offsetHeight ?? 190) + 24;
+      // Room below for the OPEN100 caption that hangs under the drawing (it wraps on phones).
+      const b = (bottomRef.current?.offsetHeight ?? 190) + 24 + (width >= 640 ? 22 : 44);
       return width >= 1024 ? { l: 64, r: 364, t, b } : width >= 640 ? { l: 64, r: 12, t, b } : { l: 12, r: 12, t, b };
     },
     hand,
   );
+  // When the summary card or the run bar changes height, an untouched view fits again into the room left.
+  const { refit } = pz;
+  useEffect(() => {
+    const ro = new ResizeObserver(() => refit());
+    for (const el of [topRef.current, bottomRef.current]) if (el) ro.observe(el);
+    return () => ro.disconnect();
+  }, [refit]);
   const ky = content.h / 1000; // boxes arrive in a 0 to 1000 grid on both axes
 
   const lines = useMemo(() => (scan ? xmlLines(scan.dexpiXml) : []), [scan]);
@@ -322,7 +412,7 @@ export function Digitizer({ model }: { model: ModelKey }) {
   };
 
   const start = async (crop: Box | null = null) => {
-    if (busy) return;
+    if (busy || blocked) return;
     // A large box is read as a grid of smaller ones, because small regions read reliably.
     const boxes: (Box | null)[] | null = crop && source.kind === "sheet" ? splitCrop(crop) : [null];
     if (!boxes) {
@@ -336,11 +426,20 @@ export function Digitizer({ model }: { model: ModelKey }) {
     setError(null);
     setElapsed(0);
     setRunning(Date.now());
+    const cropped = boxes[0] !== null;
+    setUsual(cropped ? boxes.length * WINDOW_SECONDS[model] : source.kind === "upload" ? UPLOAD_SECONDS : SHEET_SECONDS);
     try {
       const parts: ScanResult[] = [];
       for (const [i, box] of boxes.entries()) {
-        const known: ScanRegion[] = scan && scan.mode !== "region" && scan.regions.length > 0 ? scan.regions : (info?.tiles ?? []);
-        setZones(box ? [zoneOf(box)] : known.length > 0 ? known : WHOLE);
+        // A sheet read shows every window the service will read; a region or an upload is one frame.
+        const windows = info?.windows ?? [];
+        setFrames(
+          box
+            ? [{ id: `R${i + 1}`, zone: zoneOf(box) }]
+            : source.kind === "sheet" && windows.length > 0
+              ? windows.map((w, n) => ({ id: `T${n + 1}`, zone: w }))
+              : [{ id: source.kind === "upload" ? "Drawing" : "T1", zone: WHOLE[0] ?? { x: 0, y: 0, w: 1, h: 1 } }],
+        );
         setPart(boxes.length > 1 ? [i + 1, boxes.length] : null);
         window.clearTimeout(timer);
         timer = window.setTimeout(() => {
@@ -362,9 +461,17 @@ export function Digitizer({ model }: { model: ModelKey }) {
       setDraft(null);
       setRegion(null);
     } catch (err) {
-      if (timedOut) setError("No answer within 4 minutes. Try again in a moment.");
-      else if (!controller.signal.aborted)
-        setError(err instanceof ApiError ? err.message : "The run failed unexpectedly. Try again.");
+      const text = timedOut
+        ? "No answer within 4 minutes."
+        : controller.signal.aborted
+          ? null
+          : err instanceof ApiError
+            ? err.message
+            : "The run failed unexpectedly.";
+      if (text) {
+        setErrorText(text);
+        setRetry({ crop });
+      }
     } finally {
       window.clearTimeout(timer);
       setRunning(null);
@@ -473,6 +580,7 @@ export function Digitizer({ model }: { model: ModelKey }) {
         : "No legible tags in the zones read on this sheet (ask_expert: true). Use Crop to inspect an area.";
   const timing = run?.live ? (scan?.latency == null ? "live" : `${scan.latency.toFixed(1)} s`) : "saved read";
   const stepNo = Math.floor(elapsed / 2.4) % 3;
+  const activeFrame = frames.length > 0 ? Math.floor(elapsed / WINDOW_SECONDS[model]) % frames.length : 0;
   const steps = ["Cropping high-res region", `Running ${active.label} vision`, "Building ISO 15926 DEXPI XML"];
 
   return (
@@ -508,22 +616,25 @@ export function Digitizer({ model }: { model: ModelKey }) {
             )}
             {scan ? (
               <svg viewBox={`0 0 1000 ${content.h}`} className="absolute inset-0 size-full overflow-visible">
-                {scan.regions.map((r) => (
-                  <rect
-                    key={r.id}
-                    x={r.x * 1000}
-                    y={r.y * content.h}
-                    width={r.w * 1000}
-                    height={r.h * content.h}
-                    fill="none"
-                    stroke="var(--slate)"
-                    strokeOpacity={0.45}
-                    strokeWidth={1}
-                    strokeDasharray="6 4"
-                    vectorEffect="non-scaling-stroke"
-                    pointerEvents="none"
-                  />
-                ))}
+                {busy
+                  ? null
+                  : scan.regions.map((r) => {
+                      const [rx, ry, rw, rh] = [r.x * 1000, r.y * content.h, r.w * 1000, r.h * content.h];
+                      const c = Math.min(14, rw / 3, rh / 3);
+                      const { color } = regionMark(r);
+                      return (
+                        <g key={r.id} pointerEvents="none">
+                          <rect x={rx} y={ry} width={rw} height={rh} fill="none" stroke="var(--slate)" strokeOpacity={0.45} strokeWidth={1} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />
+                          <path
+                            d={`M${rx} ${ry + c}V${ry}H${rx + c}M${rx + rw - c} ${ry}H${rx + rw}V${ry + c}M${rx + rw} ${ry + rh - c}V${ry + rh}H${rx + rw - c}M${rx + c} ${ry + rh}H${rx}V${ry + rh - c}`}
+                            fill="none"
+                            stroke={color}
+                            strokeWidth={2}
+                            vectorEffect="non-scaling-stroke"
+                          />
+                        </g>
+                      );
+                    })}
                 {/* Connections stay hidden; only the hovered or selected tag shows its curved links. */}
                 {focusObj
                   ? linked.map((tag) => {
@@ -565,16 +676,30 @@ export function Digitizer({ model }: { model: ModelKey }) {
                 })}
               </svg>
             ) : null}
-            {scan?.regions.map((r) => (
-              <span
-                key={r.id}
-                className="pointer-events-none absolute translate-x-1 translate-y-1 whitespace-nowrap rounded-sm bg-card/90 px-1 font-mono text-[9px] leading-[1.6] text-ink-muted"
-                style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%` }}
-              >
-                Scanned zone {r.id}
-              </span>
-            ))}
-            {busy ? <ScanOverlay zones={zones} /> : null}
+            {busy
+              ? null
+              : scan?.regions.map((r) => {
+                  const mark = regionMark(r);
+                  return (
+                    <span
+                      key={r.id}
+                      data-testid="zone-label"
+                      className={cn(
+                        "pointer-events-none absolute translate-x-1 translate-y-1 whitespace-nowrap rounded-sm border px-1 font-mono text-[9.5px] leading-[1.6]",
+                        mark.label,
+                      )}
+                      style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%` }}
+                    >
+                      {mark.text}
+                    </span>
+                  );
+                })}
+            {canRegion ? (
+              <p className="pointer-events-none absolute left-0 top-full mt-1.5 w-full font-mono text-[10px] leading-snug text-ink-muted sm:whitespace-nowrap">
+                {OPEN100_CREDIT}
+              </p>
+            ) : null}
+            {busy ? <ScanOverlay frames={frames} active={activeFrame} /> : null}
             {crop && !busy ? (
               <>
                 <div
@@ -590,7 +715,9 @@ export function Digitizer({ model }: { model: ModelKey }) {
                     <button
                       type="button"
                       onClick={() => void start(region)}
-                      className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md bg-cypress px-3 text-[12.5px] font-medium text-primary-foreground shadow-sm transition-colors duration-200 hover:bg-cypress-hover"
+                      disabled={blocked}
+                      title={waitTip}
+                      className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md bg-cypress px-3 text-[12.5px] font-medium text-primary-foreground shadow-sm transition-colors duration-200 hover:bg-cypress-hover disabled:opacity-60"
                     >
                       {reads === null ? "Box too large" : reads > 1 ? `Read region in ${reads} parts` : "Read selected region"}
                       <span aria-hidden="true">▸</span>
@@ -657,7 +784,8 @@ export function Digitizer({ model }: { model: ModelKey }) {
               </div>
             </div>
             {scan ? (
-              <div className={cn(CARD, "flex max-w-full items-center gap-1 overflow-x-auto p-1")} role="group" aria-label="Show classes">
+              <div className={cn(CARD, "relative min-w-0 max-w-full overflow-hidden")}>
+              <div data-testid="filters" className="flex items-center gap-1 overflow-x-auto p-1" role="group" aria-label="Show classes">
                 {filters.map(([value, label, n]) => {
                   const on = filter === value;
                   const tone = value === "all" ? null : value === "review" ? REVIEW_COLOR : CLASS_COLOR[value];
@@ -678,6 +806,11 @@ export function Digitizer({ model }: { model: ModelKey }) {
                     </button>
                   );
                 })}
+                {/* Room after the last pill, so Off-page scrolls clear of the fade. */}
+                <span className="w-7 shrink-0 sm:hidden" aria-hidden="true" />
+              </div>
+              {/* Phones: the row scrolls sideways, and the fade says there is more to the right. */}
+              <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-linear-to-l from-card to-transparent sm:hidden" />
               </div>
             ) : null}
           </div>
@@ -701,7 +834,7 @@ export function Digitizer({ model }: { model: ModelKey }) {
                   <p className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
                     <span className="inline-flex items-center gap-1.5 whitespace-nowrap font-mono text-[10.5px] font-medium uppercase tracking-[0.1em] text-ink-muted">
                       <span className={cn("size-2 rounded-full", STATUS_DOT[summary.status])} aria-hidden="true" />
-                      {summary.status === "verified" ? "Read" : summary.status === "review" ? `Read · ${summary.reviewTags} to review` : "Abstained"}
+                      {summary.status === "verified" ? "Read" : summary.status === "review" ? "Read · needs review" : "Abstained"}
                     </span>
                     <span className="min-w-0 text-[15px] font-medium leading-snug text-ink">{summary.headline}</span>
                   </p>
@@ -728,11 +861,24 @@ export function Digitizer({ model }: { model: ModelKey }) {
                   </ul>
                   {emptyNote ? <p className="mt-2 text-[13px] leading-snug text-amber">{emptyNote}</p> : null}
                   {summary.findings.length > 0 ? (
-                    <ul className="mt-2 list-disc space-y-0.5 pl-4 text-[13px] leading-snug text-ink-muted">
-                      {summary.findings.slice(0, 4).map((f) => (
-                        <li key={f}>{f}</li>
-                      ))}
-                    </ul>
+                    <div className="mt-2">
+                      <button
+                        type="button"
+                        aria-expanded={findingsOpen}
+                        onClick={toggleFindings}
+                        className="font-mono text-[11px] text-ink underline-offset-2 hover:underline"
+                      >
+                        {summary.findings.length} {summary.findings.length === 1 ? "finding" : "findings"}{" "}
+                        <span aria-hidden="true">{findingsOpen ? "▴" : "▾"}</span>
+                      </button>
+                      {findingsOpen ? (
+                        <ul data-testid="findings" className="mt-1.5 max-h-[30dvh] list-disc space-y-0.5 overflow-y-auto pl-4 text-[13px] leading-snug text-ink-muted">
+                          {summary.findings.map((f, i) => (
+                            <li key={i}>{f}</li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </div>
                   ) : null}
                 </div>
               </>
@@ -747,13 +893,13 @@ export function Digitizer({ model }: { model: ModelKey }) {
 
         {/* Bottom: credit, run bar and filmstrip */}
         <div ref={bottomRef} className="pointer-events-none absolute inset-x-3 bottom-3 flex flex-col items-start gap-2 lg:right-[364px]">
-          {canRegion ? <p className="max-w-full font-mono text-[10px] leading-snug text-ink-muted">{OPEN100_CREDIT}</p> : null}
           <div className={cn(CARD, "max-w-full px-2 py-2 pr-4")}>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <button
                 type="button"
                 onClick={() => void start(region)}
-                disabled={busy}
+                disabled={busy || blocked}
+                title={waitTip}
                 className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-md bg-cypress px-4 text-[13px] font-medium text-primary-foreground transition-colors duration-200 hover:bg-cypress-hover disabled:opacity-60"
               >
                 {busy ? "Reading" : region ? "Read selected region" : source.kind === "upload" ? "Analyze uploaded P&ID" : "Read sheet"}
@@ -772,18 +918,48 @@ export function Digitizer({ model }: { model: ModelKey }) {
               )}
             </div>
             {busy ? (
-              <p className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 pl-2 font-mono text-[11px] text-ink-muted" role="status">
-                {steps.map((label, i) => (
-                  <span key={label} className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                    {i > 0 ? <span aria-hidden="true">→</span> : null}
-                    <span className={cn("transition-colors duration-300", i === stepNo && "font-medium text-cypress")}>{label}</span>
-                  </span>
-                ))}
-                <span className="whitespace-nowrap tabular-nums text-ink">
-                  · {elapsed.toFixed(1)} s{part ? ` · part ${part[0]} of ${part[1]}` : ""}
+              <div className="mt-2 pl-2" role="status">
+                <span className="relative block h-[3px] overflow-hidden rounded-full bg-hairline" aria-hidden="true">
+                  <span
+                    className="absolute inset-y-0 left-0 rounded-full bg-cypress transition-[width] duration-300 ease-linear"
+                    style={{ width: `${Math.min(100, (elapsed / usual) * 100)}%` }}
+                  />
                 </span>
-                {elapsed > 8 ? <span className="whitespace-nowrap">· First live run wakes the GPU</span> : null}
-              </p>
+                <p className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 font-mono text-[11px] text-ink-muted">
+                  {steps.map((label, i) => (
+                    <span key={label} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                      {i > 0 ? <span aria-hidden="true">→</span> : null}
+                      <span className={cn("transition-colors duration-300", i === stepNo && "font-medium text-cypress")}>{label}</span>
+                    </span>
+                  ))}
+                  <span data-testid="run-time" className="whitespace-nowrap tabular-nums text-ink">
+                    · {elapsed.toFixed(0)} s of about {usual} s{part ? ` · part ${part[0]} of ${part[1]}` : ""}
+                  </span>
+                  {gpu === "standby" && elapsed > 8 ? <span className="whitespace-nowrap">· First live run wakes the GPU</span> : null}
+                </p>
+              </div>
+            ) : blocked ? (
+              <div className="mt-2 pl-2" role="status" data-testid="warm-note">
+                {warmFailed ? (
+                  <p className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-amber">
+                    {WARM_FAILED}
+                    <button
+                      type="button"
+                      onClick={() => startWarmup(MODELS["26b"].id)}
+                      className="h-6 rounded-md border border-amber-line bg-amber-tint px-2 text-[10.5px] font-medium text-amber transition-colors duration-200 hover:bg-card"
+                    >
+                      Retry warm-up
+                    </button>
+                  </p>
+                ) : (
+                  <>
+                    <span className="relative block h-[3px] overflow-hidden rounded-full bg-hairline" aria-hidden="true">
+                      <span className="progress-sweep absolute inset-y-0 left-0 w-2/5 rounded-full bg-amber" />
+                    </span>
+                    <p className="mt-1.5 font-mono text-[11px] tabular-nums text-amber">{warmingText(warmSeconds)}</p>
+                  </>
+                )}
+              </div>
             ) : gpu === "standby" ? (
               <p className="mt-1.5 flex items-center gap-1.5 pl-2 font-mono text-[11px] text-ink-muted">
                 <span className="size-1.5 rounded-full bg-ink-muted/50" aria-hidden="true" />
@@ -791,13 +967,24 @@ export function Digitizer({ model }: { model: ModelKey }) {
               </p>
             ) : null}
             {error ? (
-              <p role="alert" className="mt-2 pl-2 text-[12.5px] leading-snug text-amber">
-                {error}
-              </p>
+              <div role="alert" className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md border border-amber-line bg-amber-tint px-3 py-2">
+                <p className="min-w-0 flex-1 basis-48 break-words text-[12.5px] leading-snug text-ink">{error}</p>
+                {retry ? (
+                  <button
+                    type="button"
+                    onClick={() => void start(retry.crop)}
+                    disabled={busy || blocked}
+                    title={waitTip}
+                    className="h-7 shrink-0 rounded-md border border-amber-line bg-card px-3 text-[12px] font-medium text-ink transition-colors duration-200 hover:bg-band disabled:opacity-60"
+                  >
+                    Retry
+                  </button>
+                ) : null}
+              </div>
             ) : null}
           </div>
 
-          <div className={cn(CARD, "flex max-w-full gap-2 overflow-x-auto p-2")}>
+          <div data-testid="filmstrip" className={cn(CARD, "flex max-w-full gap-2 overflow-x-auto p-2")}>
             <button
               type="button"
               disabled={busy}
@@ -849,11 +1036,13 @@ export function Digitizer({ model }: { model: ModelKey }) {
                     on ? "border-cypress ring-1 ring-cypress" : "border-hairline hover:border-rule hover:bg-band",
                   )}
                 >
-                  <img src={sheetImageUrl(s.id)} alt="" width={84} height={56} loading="lazy" className="aspect-[3/2] w-full bg-paper object-contain" />
+                  <img src={s.previewUrl} alt="" width={84} height={56} loading="lazy" decoding="async" className="aspect-[3/2] w-full bg-paper object-contain" />
                   <span className="mt-1.5 block truncate font-mono text-[9.5px] font-medium text-ink">{s.code}</span>
                 </button>
               );
             })}
+            {/* 160px of room after the last tile, so it can scroll clear of the Lovable badge. */}
+            <span className="w-[152px] shrink-0" aria-hidden="true" />
           </div>
         </div>
       </div>
@@ -928,7 +1117,7 @@ export function Digitizer({ model }: { model: ModelKey }) {
             empty ? (
               <p className="px-4 py-6 text-[13.5px] leading-relaxed text-ink-muted">{emptyNote}</p>
             ) : (
-              <ul>
+              <ul className="pb-[72px]">
                 {objects.map((o, i) => {
                   if (!matches(o, filter)) return null;
                   const kind = classKind(o.symbolClass);

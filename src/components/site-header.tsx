@@ -1,7 +1,16 @@
 import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
-import { useGpuStatus } from "@/lib/gpu-status";
+import { RESOURCES } from "@/lib/links";
+import {
+  WARM_FAILED,
+  startWarmup,
+  useGpuStatus,
+  useRequestPending,
+  useSeconds,
+  useWarm,
+  warmingText,
+} from "@/lib/gpu-status";
 import { MODELS, type ModelKey } from "@/components/studio/api";
 import { InfoButton } from "@/components/info";
 
@@ -56,6 +65,24 @@ function MobileNav() {
               </li>
             ))}
           </ul>
+          <div className="mx-auto max-w-[1440px] border-t border-hairline px-4 pb-4 pt-3">
+            <p className="px-3 font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-ink-muted">Resources</p>
+            <ul className="mt-1 grid grid-cols-2 gap-1 sm:grid-cols-3">
+              {RESOURCES.map(([label, href]) => (
+                <li key={href}>
+                  <a
+                    href={href}
+                    target="_blank"
+                    rel="noopener"
+                    onClick={() => setOpen(false)}
+                    className="block rounded-md px-3 py-2.5 text-[14px] font-medium text-ink transition-colors duration-200 hover:bg-band"
+                  >
+                    {label} ↗
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
         </nav>
       ) : null}
     </div>
@@ -72,6 +99,64 @@ function GpuStatus({ className }: { className?: string }) {
     >
       <span className={cn("size-1.5 rounded-full", ready ? "bg-cypress" : "bg-ink-muted/50")} aria-hidden="true" />
       {ready ? "Ready" : "Standby"}
+    </span>
+  );
+}
+
+/** Paper, Code and Hugging Face: quiet external links, shared by both headers. */
+export function Resources({ className }: { className?: string }) {
+  return (
+    <ul className={cn("items-center gap-4 font-mono text-[11px]", className)} aria-label="Resources">
+      {RESOURCES.map(([label, href]) => (
+        <li key={href}>
+          <a
+            href={href}
+            target="_blank"
+            rel="noopener"
+            className="whitespace-nowrap text-ink-muted transition-colors duration-200 hover:text-ink"
+          >
+            {label} ↗
+          </a>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const Divider = ({ className }: { className?: string }) => (
+  <span className={cn("h-4 w-px shrink-0 bg-hairline", className)} aria-hidden="true" />
+);
+
+/** Studio status: warming up 26B-A4B, a request in flight, or the plain Ready and Standby dot. */
+export function StudioStatus({ model, className }: { model: ModelKey; className?: string }) {
+  const gpu = useGpuStatus();
+  const warm = useWarm();
+  const pending = useRequestPending();
+  const waiting = model === "26b" && warm.state !== "ready" && warm.state !== "failed";
+  const failed = model === "26b" && warm.state === "failed";
+  const seconds = useSeconds(warm.startedAt, waiting && warm.state === "warming");
+  const amber = waiting || failed;
+  const label = failed ? WARM_FAILED : waiting ? warmingText(seconds) : pending ? "Running" : gpu === "ready" ? "Ready" : "Standby";
+  return (
+    <span className={cn("items-center gap-2 whitespace-nowrap font-mono text-[11px] text-ink-muted", className)} aria-live="polite" data-testid="studio-status">
+      <span
+        className={cn(
+          "size-1.5 shrink-0 rounded-full",
+          amber ? "bg-amber" : pending || gpu === "ready" ? "bg-cypress" : "bg-ink-muted/50",
+          (waiting || pending) && "animate-pulse motion-reduce:animate-none",
+        )}
+        aria-hidden="true"
+      />
+      <span className={cn("tabular-nums", amber && "text-amber")}>{label}</span>
+      {failed ? (
+        <button
+          type="button"
+          onClick={() => startWarmup(MODELS["26b"].id)}
+          className="h-6 rounded-md border border-amber-line bg-amber-tint px-2 text-[10.5px] font-medium text-amber transition-colors duration-200 hover:bg-card"
+        >
+          Retry warm-up
+        </button>
+      ) : null}
     </span>
   );
 }
@@ -124,7 +209,7 @@ function SectionNav() {
           to="/"
           hash={item.id}
           className={cn(
-            "rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors duration-200 hover:text-ink",
+            "rounded-md px-2 py-1.5 text-[13px] font-medium transition-colors duration-200 hover:text-ink xl:px-3",
             active === item.id ? "bg-band text-ink" : "text-ink-muted",
           )}
         >
@@ -155,8 +240,8 @@ function ModeToggle({ mode, model }: { mode: StudioMode; model: ModelKey }) {
         aria-current={mode === "digitizer" ? "page" : undefined}
         className={item(mode === "digitizer")}
       >
-        <span className="xl:hidden">Digitizer</span>
-        <span className="hidden xl:inline">P&amp;ID Digitizer</span>
+        <span className="min-[1440px]:hidden">Digitizer</span>
+        <span className="hidden min-[1440px]:inline">P&amp;ID Digitizer</span>
       </Link>
       <Link
         to="/studio"
@@ -164,8 +249,8 @@ function ModeToggle({ mode, model }: { mode: StudioMode; model: ModelKey }) {
         aria-current={mode === "agent" ? "page" : undefined}
         className={item(mode === "agent")}
       >
-        <span className="xl:hidden">Agent</span>
-        <span className="hidden xl:inline">Plant Graph &amp; Voice Agent</span>
+        <span className="min-[1440px]:hidden">Agent</span>
+        <span className="hidden min-[1440px]:inline">Plant Graph &amp; Voice Agent</span>
       </Link>
     </div>
   );
@@ -234,11 +319,11 @@ export function SiteHeader({
           </Link>
           {studio ? (
             <>
-              <span className="hidden font-mono text-[11px] text-ink-muted lg:inline">/ studio</span>
+              <span className="hidden font-mono text-[11px] text-ink-muted xl:inline">/ studio</span>
               <ModeToggle mode={mode} model={model} />
             </>
           ) : (
-            <span className="hidden border-l border-hairline pl-4 font-mono text-[9.5px] tracking-[0.18em] text-ink-muted xl:inline">
+            <span className="hidden border-l border-hairline pl-4 font-mono text-[9.5px] tracking-[0.18em] text-ink-muted min-[1440px]:inline">
               P&amp;ID · PLANT GRAPH · VOICE
             </span>
           )}
@@ -247,7 +332,14 @@ export function SiteHeader({
         {studio ? null : <SectionNav />}
 
         <div className="flex shrink-0 items-center gap-3 justify-self-end sm:gap-4">
-          <GpuStatus className={studio ? "hidden lg:inline-flex" : "hidden sm:inline-flex"} />
+          {/* When space runs out the status goes first, then the tagline (on the Studio: the crumb). */}
+          <Resources className={studio ? "hidden xl:flex" : "hidden lg:flex"} />
+          <Divider className="hidden xl:block" />
+          {studio ? (
+            <StudioStatus model={model} className="hidden lg:inline-flex" />
+          ) : (
+            <GpuStatus className="hidden sm:inline-flex lg:hidden xl:inline-flex" />
+          )}
           {studio ? (
             <>
               <div className="hidden items-center gap-1.5 md:flex">

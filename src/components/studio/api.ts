@@ -19,6 +19,8 @@ export const modelLabel = (id: string | null): string =>
 
 /** The original full-resolution OPEN100 drawing, as the service serves it. */
 export const sheetImageUrl = (id: string) => `${API_BASE}/api/sheet/${encodeURIComponent(id)}/image`;
+/** The small JPEG of a sheet, for thumbnails; the full PNG is loaded only for the sheet on the big canvas. */
+export const sheetPreviewUrl = (id: string) => `${API_BASE}/api/sheet/${encodeURIComponent(id)}/preview`;
 
 export const OPEN100_CREDIT = "Drawings: PID2Graph OPEN100 (Stürmer et al.), CC BY-SA 4.0, evaluation only.";
 
@@ -75,32 +77,15 @@ export function pretty(v: unknown): string | null {
 
 export class ApiError extends Error {}
 
-const TRANSIENT = [500, 502, 503, 504];
-export const RETRY_DELAY_MS = 1500;
-const pause = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((resolve) => {
-    const id = setTimeout(resolve, ms);
-    signal.addEventListener("abort", () => {
-      clearTimeout(id);
-      resolve();
-    });
-  });
-
-/** With `retry`, a network error or a 500, 502, 503 or 504 is tried once more after 1.5 s, so a container restart stays invisible. */
-async function request(path: string, init: RequestInit, signal: AbortSignal, retry = false): Promise<unknown> {
-  let res: Response | null = null;
-  for (let attempt = 0; attempt < (retry ? 2 : 1); attempt++) {
-    if (attempt > 0) await pause(RETRY_DELAY_MS, signal);
-    try {
-      res = await fetch(`${API_BASE}${path}`, { ...init, signal });
-    } catch (err) {
-      if (signal.aborted) throw err;
-      res = null;
-      continue;
-    }
-    if (!TRANSIENT.includes(res.status)) break;
+/** One request, no automatic retry: a failure is shown with a manual Retry button. */
+async function request(path: string, init: RequestInit, signal: AbortSignal): Promise<unknown> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, { ...init, signal });
+  } catch (err) {
+    if (signal.aborted) throw err;
+    throw new ApiError("Could not reach the live model service. Check the connection and try again.");
   }
-  if (!res) throw new ApiError("Could not reach the live model service. Check the connection and try again.");
   const text = await res.text();
   if (!res.ok) {
     const detail = text.trim().slice(0, 160);
@@ -115,7 +100,7 @@ async function request(path: string, init: RequestInit, signal: AbortSignal, ret
 
 export const getJson = (path: string, signal: AbortSignal) => request(path, { method: "GET" }, signal);
 export const postJson = (path: string, body: unknown, signal: AbortSignal) =>
-  request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, signal, true);
+  request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, signal);
 
 /* ---------- Sheets ---------- */
 
@@ -128,8 +113,9 @@ export type SheetInfo = {
   height: number;
   tags: number;
   nodes: number;
-  /** The zones "Read sheet" inspects, as fractions of the drawing. */
-  tiles: ScanRegion[];
+  /** The windows "Read sheet" inspects, as fractions of the drawing. */
+  windows: ScanRegion[];
+  previewUrl: string;
 };
 
 const sheetCode = (id: string) => `OPEN100-S${id.padStart(2, "0")}`;
@@ -159,17 +145,19 @@ export const FALLBACK_SHEETS: SheetInfo[] = (
   height,
   tags,
   nodes,
-  tiles: [],
+  windows: [],
+  previewUrl: sheetPreviewUrl(id),
 }));
 
-function placements(list: unknown): ScanRegion[] {
-  const out: ScanRegion[] = [];
+/** Zones given as `{x, y, w, h}` or wrapped in `placement`, in 0 to 1 of the sheet; entries without a box are skipped. */
+function zones(list: unknown): { r: Rec; zone: ScanRegion }[] {
+  const out: { r: Rec; zone: ScanRegion }[] = [];
   arr(list).forEach((item, i) => {
     const r = rec(item);
-    const p = rec(r["placement"]);
+    const p = "placement" in r ? rec(r["placement"]) : r;
     const [x, y, w, h] = [p["x"], p["y"], p["w"], p["h"]].map(num);
     if (x == null || y == null || w == null || h == null || w <= 0 || h <= 0) return;
-    out.push({ id: str(first(r["tile_id"], r["id"])) ?? `T${i + 1}`, x, y, w, h });
+    out.push({ r, zone: { id: str(first(r["tile_id"], r["id"])) ?? `T${i + 1}`, x, y, w, h } });
   });
   return out;
 }
@@ -196,7 +184,8 @@ export function parseSheets(data: unknown): { sheets: SheetInfo[]; totalNodes: n
       height: num(s["height_px"]) ?? 2000,
       tags: num(s["tag_count"]) ?? 0,
       nodes: num(s["node_count"]) ?? 0,
-      tiles: placements(s["eval_tiles"]),
+      windows: zones(s["read_windows"]).map((z) => z.zone),
+      previewUrl: str(s["preview_url"])?.startsWith("/") ? `${API_BASE}${str(s["preview_url"])}` : sheetPreviewUrl(id),
     });
   }
   return { sheets, totalNodes: num(d["total_nodes"]) };
@@ -209,6 +198,8 @@ export type PidObject = { tag: string; symbolClass: string; bbox: Box; tile: str
 export type PidConnection = { from: string; to: string; lineType: string | null };
 /** A zone of the sheet the model inspected, as fractions of the full drawing. */
 export type ScanRegion = { id: string; x: number; y: number; w: number; h: number };
+/** A window the service read, with what it reported for that window. */
+export type ScannedRegion = ScanRegion & { truncated: boolean; askExpert: boolean; objectCount: number | null };
 export type ScanStatus = "verified" | "review" | "abstain";
 export type ScanSummary = {
   totalTags: number;
@@ -228,8 +219,11 @@ export type ScanResult = {
   summary: ScanSummary;
   /** "region" when the read covered one selected crop box. */
   mode: string | null;
-  regions: ScanRegion[];
+  regions: ScannedRegion[];
   tilesRead: number | null;
+  /** Detections before the service merged repeats, when it reports that. */
+  recorded: number | null;
+  droppedConnections: number | null;
   askExpert: boolean;
   reviewCount: number;
   objects: PidObject[];
@@ -262,64 +256,48 @@ export function parseScan(data: unknown): ScanResult {
     const to = str(c["to"]);
     if (from && to) connections.push({ from, to, lineType: str(c["line_type"]) });
   }
-  const regions = placements(d["scanned_regions"]);
+  const regions: ScannedRegion[] = zones(d["scanned_regions"]).map(({ r, zone }) => ({
+    ...zone,
+    truncated: r["truncated"] === true,
+    askExpert: r["ask_expert"] === true,
+    objectCount: num(r["object_count"]),
+  }));
   const { dexpi_xml: _xml, tile_runs: _tiles, raw: _raw, ...rest } = d;
-  const unique = dedupeObjects(objects);
-  const links = dedupeConnections(connections);
   const sheetId = str(d["sheet_id"]);
   const code = str(d["sheet_code"]) ?? (sheetId ? sheetCode(sheetId) : "the uploaded drawing");
   const dexpiXml = str(d["dexpi_xml"]) ?? "";
   const askExpert = d["ask_expert"] === true;
-  const computed = summarize(unique, links, dexpiXml, askExpert, code);
+
   return {
     model: str(d["model"]),
     sheetId,
     code,
-    // The service's own summary is used only while it counts the same tags the page shows.
-    summary: readSummary(d["summary"], unique.length) ?? computed,
+    // The service's own summary is shown as returned; one is worked out only when it sends none.
+    summary: readSummary(d["summary"]) ?? summarize(objects, connections, dexpiXml, askExpert, code),
     mode: str(d["mode"]),
     regions,
-    tilesRead: num(d["tiles_read"]),
+    tilesRead: num(first(d["tiles_read"], d["tiles_scanned"])),
+    recorded: num(d["recorded_object_count"]),
+    droppedConnections: num(d["dropped_connections"]),
     askExpert,
-    reviewCount: unique.filter((o) => o.review).length,
-    objects: unique,
-    connections: links,
+    reviewCount: objects.filter((o) => o.review).length,
+    objects,
+    connections,
     dexpiXml,
     rawJson: JSON.stringify(rest, null, 2),
     latency: num(d["latency_s"]),
   };
 }
 
-const centre = (b: Box): [number, number] => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
-/** Two detections closer than this (0 to 1000 grid) with the same tag are one symbol. */
-export const SAME_SYMBOL_UNITS = 20;
-const sameSymbol = (a: { tag: string; bbox: Box }, b: { tag: string; bbox: Box }) => {
-  if (a.tag.trim().toLowerCase() !== b.tag.trim().toLowerCase()) return false;
-  const [ax, ay] = centre(a.bbox);
-  const [bx, by] = centre(b.bbox);
-  return Math.hypot(ax - bx, ay - by) <= SAME_SYMBOL_UNITS;
-};
-
-/** Drops repeated detections of one symbol: same tag (case and spaces ignored) with box centres close together. */
-export function dedupeObjects(objects: PidObject[]): PidObject[] {
-  const out: PidObject[] = [];
-  for (const o of objects) {
-    const twin = out.find((kept) => sameSymbol(kept, o));
-    if (!twin) out.push(o);
-    else if (o.review) twin.review = true;
+/** The saved full-sheet reads of the home X-ray, one per sheet id. */
+export function parseXrayReads(data: unknown): Record<string, ScanResult> {
+  const out: Record<string, ScanResult> = {};
+  for (const [id, value] of Object.entries(rec(data))) {
+    const entry = rec(value);
+    if (!Array.isArray(entry["objects"])) continue;
+    out[id] = parseScan({ sheet_id: id, ...entry });
   }
   return out;
-}
-
-function dedupeConnections(connections: PidConnection[]): PidConnection[] {
-  const seen = new Set<string>();
-  return connections.filter((c) => {
-    if (c.from === c.to) return false;
-    const key = [c.from, c.to].sort().join("\u0000");
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
 }
 
 const emptyCounts = (): Record<ClassKind, number> => ({ instrument: 0, valve: 0, equipment: 0, offpage: 0 });
@@ -347,12 +325,12 @@ export function summarize(
   };
 }
 
-function readSummary(value: unknown, shownTags: number): ScanSummary | null {
+function readSummary(value: unknown): ScanSummary | null {
   const s = rec(value);
   const headline = str(s["headline"]);
   const status = s["status"];
   const total = num(s["total_tags"]);
-  if (!headline || total !== shownTags || (status !== "verified" && status !== "review" && status !== "abstain")) return null;
+  if (!headline || total === null || (status !== "verified" && status !== "review" && status !== "abstain")) return null;
   const counts = emptyCounts();
   for (const [key, n] of Object.entries(rec(s["class_counts"]))) counts[classKind(key)] += num(n) ?? 0;
   return {
@@ -363,7 +341,7 @@ function readSummary(value: unknown, shownTags: number): ScanSummary | null {
     dexpiValid: s["dexpi_valid"] === true,
     status,
     headline,
-    findings: arr(s["findings"]).filter((f): f is string => typeof f === "string").slice(0, 4),
+    findings: arr(s["findings"]).filter((f): f is string => typeof f === "string"),
   };
 }
 
@@ -391,34 +369,18 @@ export function splitCrop(box: Box): Box[] | null {
   return out;
 }
 
-/** One XML document from several region reads: every element once, with IDs kept apart per read. */
-function mergeXml(parts: ScanResult[], kept: PidObject[]): string {
+/** One XML document from several region reads, with IDs kept apart per read. */
+function mergeXml(parts: ScanResult[]): string {
   const head: string[] = [];
   const body: string[] = [];
-  const emitted: PidObject[] = [];
   parts.forEach((part, n) => {
     const lines = part.dexpiXml.split("\n");
     const info = lines.findIndex((l) => l.includes("<PlantInformation"));
     if (info < 0) return;
     if (head.length === 0) head.push(...lines.slice(0, info + 1));
-    let block: string[] = [];
     for (const raw of lines.slice(info + 1)) {
       if (raw.trim() === "</PlantModel>") break;
-      block.push(n === 0 ? raw : raw.replace(/="IG_/g, `="R${n + 1}_IG_`));
-      const closed = raw.startsWith("  </") || (block.length === 1 && raw.trimEnd().endsWith("/>"));
-      if (!closed) continue;
-      const text = block.join("\n");
-      const tag = /TagName="([^"]*)"/.exec(text)?.[1];
-      const e = /MinX="([\d.]+)" MinY="([\d.]+)" MaxX="([\d.]+)" MaxY="([\d.]+)"/.exec(text);
-      if (tag && e) {
-        const o = { tag, bbox: [Number(e[1]), Number(e[2]), Number(e[3]), Number(e[4])] as Box };
-        const wanted = kept.some((k) => sameSymbol(k, o)) && !emitted.some((k) => sameSymbol(k, o));
-        if (wanted) {
-          body.push(...block);
-          emitted.push({ ...o, symbolClass: "", tile: null, review: false });
-        }
-      } else body.push(...block);
-      block = [];
+      body.push(n === 0 ? raw : raw.replace(/="IG_/g, `="R${n + 1}_IG_`));
     }
   });
   return head.length === 0 ? "" : [...head, ...body, "</PlantModel>"].join("\n");
@@ -429,15 +391,20 @@ export function mergeScans(parts: ScanResult[]): ScanResult {
   const head = parts[0];
   if (!head) throw new Error("nothing to merge");
   if (parts.length === 1) return head;
-  const objects = dedupeObjects(parts.flatMap((p) => p.objects.map((o) => ({ ...o }))));
-  const connections = dedupeConnections(parts.flatMap((p) => p.connections));
-  const dexpiXml = mergeXml(parts, objects);
-  const latencies = parts.map((p) => p.latency).filter((l): l is number => l !== null);
+  const objects = parts.flatMap((p) => p.objects);
+  const connections = parts.flatMap((p) => p.connections);
+  const dexpiXml = mergeXml(parts);
+  const sum = (pick: (p: ScanResult) => number | null) => {
+    const vals = parts.map(pick).filter((v): v is number => v !== null);
+    return vals.length > 0 ? vals.reduce((a, b) => a + b, 0) : null;
+  };
   return {
     ...head,
     mode: "region",
     regions: parts.flatMap((p, i) => p.regions.map((r) => ({ ...r, id: `R${i + 1}` }))),
     tilesRead: parts.length,
+    recorded: null,
+    droppedConnections: sum((p) => p.droppedConnections),
     askExpert: objects.length === 0,
     reviewCount: objects.filter((o) => o.review).length,
     objects,
@@ -445,7 +412,7 @@ export function mergeScans(parts: ScanResult[]): ScanResult {
     dexpiXml,
     summary: summarize(objects, connections, dexpiXml, objects.length === 0, head.code),
     rawJson: `[${parts.map((p) => p.rawJson).join(",\n")}]`,
-    latency: latencies.length > 0 ? latencies.reduce((a, b) => a + b, 0) : null,
+    latency: sum((p) => p.latency),
   };
 }
 
@@ -492,39 +459,10 @@ export function neighbours(tag: string, connections: PidConnection[]): string[] 
   return [...out];
 }
 
-const EXTENT = /MinX="([\d.]+)" MinY="([\d.]+)" MaxX="([\d.]+)" MaxY="([\d.]+)"/;
-
-/** Top-level elements of the export, each as its lines; a repeat of a symbol already listed is dropped. */
-function uniqueElements(lines: string[]): string[] {
-  const out: string[] = [];
-  const seen: { tag: string; bbox: Box }[] = [];
-  let block: string[] = [];
-  for (const raw of lines) {
-    const top = /^ {2}<[^/]/.test(raw);
-    if (block.length === 0 && !top) {
-      out.push(raw);
-      continue;
-    }
-    block.push(raw);
-    const closed = raw.startsWith("  </") || (block.length === 1 && raw.trimEnd().endsWith("/>"));
-    if (!closed) continue;
-    const text = block.join("\n");
-    const tag = /TagName="([^"]*)"/.exec(text)?.[1];
-    const e = EXTENT.exec(text);
-    const o = tag && e ? { tag, bbox: [Number(e[1]), Number(e[2]), Number(e[3]), Number(e[4])] as Box } : null;
-    if (!o || !seen.some((k) => sameSymbol(k, o))) out.push(...block);
-    if (o) seen.push(o);
-    block = [];
-  }
-  return [...out, ...block];
-}
-
-/**
- * The XML as display lines: schema attributes hidden, each element opening with its TagName,
- * and repeated detections of one symbol listed once. Copy and Download keep the full export.
- */
+/** The XML as display lines: schema attributes hidden, each element opening with its TagName. Copy and Download keep the full export. */
 export function xmlLines(xml: string): string[] {
-  return uniqueElements(xml.split("\n"))
+  return xml
+    .split("\n")
     .map((line) =>
       line
         .replace(/ ComponentClassURI="[^"]*"/, "")

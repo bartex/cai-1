@@ -8,3 +8,5 @@
 - [x] Live-issue pass: X-ray curtain, real voice clip, three Studio tools, filters and curved links, split region reads, scan animation, result summary, agent suggestions and focus fix
 - [x] Section 01 X-ray: show every element detected on each of the three sheets (fresh full saved reads: 22, 33 and 31 tags)
 - [x] Footer: sponsor list in brackets removed
+- [x] Final polish: header resources, Technical Report links, X-ray from the full-sheet reads, summary as returned, 26B-A4B warm-up without retries, scan frames, preview thumbnails, badge safe areas
+- [ ] Uploads and split region reads were not re-run live after the final polish (needs a try by the user)

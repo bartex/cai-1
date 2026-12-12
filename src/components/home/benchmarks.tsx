@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { REPORT_URL } from "@/lib/links";
 import { Reveal, Rich, Section, SectionHead } from "./primitives";
 
 const FIGURES = [
@@ -121,8 +122,18 @@ export function Benchmarks() {
         eyebrow="04 · AUDITED BENCHMARKS"
         title="Frozen 3-seed results."
         body="Every score below comes from our frozen v2 evaluation runs across seeds 42, 43, and 44 with zero OPEN100 or MMMU overlap in training. General capabilities on Gate 4 hold flat (`93.3% → 93.3%` on E4B; `97.5% → 96.7%` on 26B)."
-      />
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 md:grid-cols-2">
+      >
+        <a
+          href={REPORT_URL}
+          target="_blank"
+          rel="noopener"
+          className="inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-full border border-rule bg-card px-4 text-[13px] font-medium text-ink transition-colors duration-200 hover:border-cypress hover:text-cypress"
+        >
+          Read Technical Report (PDF) <span aria-hidden="true">↗</span>
+        </a>
+      </SectionHead>
+      {/* 72px under the grid keeps the last cards clear of the Lovable badge. */}
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 pb-[72px] md:grid-cols-2">
         {FIGURES.map((fig, i) => (
           <Reveal key={fig.src} delay={(i % 2) * 120}>
             <figure className="overflow-hidden rounded-xl border border-hairline bg-card shadow-soft transition-shadow duration-300 hover:shadow-lift">

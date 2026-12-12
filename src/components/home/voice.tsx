@@ -150,7 +150,7 @@ export function Voice() {
       <SectionHead
         eyebrow="03 · ZERO-SHOT NATIVE AUDIO"
         title="Audio in, tool call out."
-        body="We put zero audio clips in training. Feeding raw 16 kHz WAV directly into Gemma 4's native `audio_tower` (no Whisper, no transcript in between) lifted spoken plant-graph accuracy from 1 of 16 to 8 of 16 answered."
+        body="I put no audio in training. Feeding the raw 16 kHz WAV straight into Gemma 4's native `audio_tower` (no Whisper, no transcript in between) lifted answered spoken plant-graph questions from 1 of 16 to 8 of 16. Single seed."
       />
       <Reveal>
         <audio

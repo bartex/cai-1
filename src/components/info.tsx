@@ -23,11 +23,11 @@ export const INFO = {
   },
   model: {
     title: "Model Switcher",
-    body: "`CAI-1-E4B` (~8B total / ~4.5B active) is the primary dense checkpoint with Gemma 4's native `audio_tower` (voice without Whisper) and 90.0% multi-turn Alarm RCA. `CAI-1-26B-A4B` (~25.2B total / ~4B active MoE) excels at dense P&ID tag OCR (`72.4%` BBox / `64.5%` Tag F1) and `MMMU-Engineering` (`52.8%`). Only `CAI-1-E4B` has native voice input.",
+    body: "`CAI-1-E4B` (~8B total / ~4.5B active) is the primary dense checkpoint with Gemma 4's native `audio_tower` (voice without Whisper) and 90.0% multi-turn Alarm RCA. `CAI-1-26B-A4B` (~25.2B total / ~4B active MoE) excels at dense P&ID tag OCR (Gate 1B, seed 42: `72.4%` BBox / `64.5%` Tag F1) and `MMMU-Engineering` (`52.8%`). Only `CAI-1-E4B` has native voice input.",
   },
   dexpi: {
     title: "DEXPI XML",
-    body: "ISO 15926 Proteus XML is the open engineering handover standard used by plant CAD and digital-twin tools (AVEVA, Hexagon, Siemens COMOS). CAI-1 outputs deterministic valid DEXPI XML from every P&ID read.",
+    body: "DEXPI is the open ISO 15926 based format for exchanging P&ID data between engineering tools. CAI-1 exports well-formed DEXPI XML from every read; I check that it parses, not full schema conformance.",
   },
 } as const;
 export type InfoTopic = keyof typeof INFO;

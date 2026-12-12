@@ -2,8 +2,8 @@ import { Link } from "@tanstack/react-router";
 import { StudioLink } from "@/components/site-header";
 
 const METRICS = [
-  { value: "84.4%", label: "plant-graph tasks solved", note: "Gate 2 · base 30.4%" },
-  { value: "61.6%", label: "symbols found on OPEN100 drawings", note: "Gate 1 BBox F1 · base 0.0%" },
+  { value: "86.7%", label: "plant-graph tasks solved", note: "Gate 2 · base 30.4%" },
+  { value: "61.1%", label: "symbols found on OPEN100 drawings", note: "Gate 1 BBox F1 · base 0.0%" },
   { value: "8 of 16", label: "spoken questions answered with zero ASR", note: "base 1 of 16" },
 ];
 

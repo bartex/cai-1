@@ -7,15 +7,15 @@ const FIGURES = [
     src: "/charts/cai1_gate2_progression.png",
     label: "Figure 01",
     title: "Gate 2 OPEN100 progression",
-    note: "`30.4% → 84.4%` E4B · `52.6% → 84.4%` 26B · std `0.0%`",
-    alt: "Line charts of Gate 2 task accuracy by stage: CAI-1-E4B rises from 30.4 to 84.4 and CAI-1-26B-A4B from 52.6 to 84.4",
+    note: "`30.4% → 86.7%` E4B · `52.6% → 84.4%` 26B-A4B · std `0.0%`",
+    alt: "Line charts of Gate 2 task accuracy by stage: CAI-1-E4B rises from 30.4 to 86.7 and CAI-1-26B-A4B from 52.6 to 84.4",
   },
   {
     src: "/charts/cai1_drawings_and_rca.png",
     label: "Figure 02",
     title: "Gate 1B drawings and Gate 5 alarm flood RCA",
     note: "BBox `62.2%` / `72.4%` · Tag `46.9%` / `64.5%` · Edge `24.1%` / `26.7%` · RCA `90.0%` E4B vs `30.0%` 26B",
-    alt: "Chart of held-out OPEN100 drawing scores and Gate 5 alarm-flood root cause accuracy for both CAI-1 models",
+    alt: "Chart of Gate 1B OPEN100 drawing scores and Gate 5 alarm-flood root cause accuracy for both CAI-1 models",
   },
   {
     src: "/charts/cai1_zero_shot_transfer.png",
@@ -120,8 +120,8 @@ export function Benchmarks() {
     <Section id="benchmarks">
       <SectionHead
         eyebrow="04 · AUDITED BENCHMARKS"
-        title="Frozen 3-seed results."
-        body="Every score below comes from our frozen v2 evaluation runs across seeds 42, 43, and 44 with zero OPEN100 or MMMU overlap in training. General capabilities on Gate 4 hold flat (`93.3% → 93.3%` on E4B; `97.5% → 96.7%` on 26B)."
+        title="Frozen v2 results."
+        body="Every score below comes from my frozen v2 evaluation runs. Gates 1 to 4 use seeds 42, 43 and 44; Gate 1B, Gate 5, MMMU-Engineering, the voice probe and the judge are single seed. No OPEN100 drawing, answer or graph and no MMMU item is in the training data; OPEN100 also served as my development set for go/no-go gates. Gate 4 is a forgetting check: `93.3% → 93.3%` on E4B, `97.5% → 96.7%` on 26B-A4B."
       >
         <a
           href={REPORT_URL}

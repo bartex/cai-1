@@ -10,3 +10,4 @@
 - [x] Footer: sponsor list in brackets removed
 - [x] Final polish: header resources, Technical Report links, X-ray from the full-sheet reads, summary as returned, 26B-A4B warm-up without retries, scan frames, preview thumbnails, badge safe areas
 - [ ] Uploads and split region reads were not re-run live after the final polish (needs a try by the user)
+- [x] Copy and numbers aligned with the released checkpoint (86.7%, 61.1%), four new charts, first-person wording

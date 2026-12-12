@@ -852,7 +852,7 @@ export function Digitizer({ model }: { model: ModelKey }) {
                       {summary.totalConnections} {summary.totalConnections === 1 ? "connection" : "connections"}
                     </li>
                     <li className={cn("whitespace-nowrap", summary.dexpiValid ? "text-cypress" : "text-amber")}>
-                      DEXPI XML {summary.dexpiValid ? "valid" : "invalid"}
+                      DEXPI XML {summary.dexpiValid ? "well formed" : "invalid"}
                     </li>
                     <li className="whitespace-nowrap tabular-nums">{timing}</li>
                     <li className={cn("whitespace-nowrap font-medium", scan.model === MODELS["26b"].id ? "text-navy" : "text-cypress")}>

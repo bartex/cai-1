@@ -41,15 +41,15 @@ function CodeCard({ label, note, code }: { label: string; note: string; code: st
 const PLATFORMS = [
   {
     name: "White Circle Halo 1.3.0 & Safety Policies",
-    body: "LoRA SFT + divergence-turn GRPO harness; 6 live industrial safety policies scored `1,681` rollouts and penalized `133` violations during RL.",
+    body: "Halo 1.3.0 ran every training stage. 6 White Circle policies (4 industrial safety, 2 protocol) scored `1,116` GRPO completions and flagged `133` (12 on E4B, 121 on 26B-A4B), which lowered those completions' reward.",
   },
   {
     name: "Modal",
-    body: "H100/H200 training and eval runs plus scale-to-zero GPU snapshot serverless API powering `/studio`.",
+    body: "Stage 1.5 SFT, GRPO and most evals on H100 (E4B) and H200 (26B-A4B). It also serves both models to `/studio` with GPU memory snapshots and scale to zero.",
   },
   {
     name: "Nebius Token Factory",
-    body: "4-model synthetic alarm-flood diversification (`DeepSeek-V4-Pro-0813`, `GLM-5.4`, `Qwen3.8-27B`, `gpt-oss-120b`, `397/400` accepted) plus `513` blind pairwise LLM-as-a-Judge verdicts.",
+    body: "Wrote one-sentence context prefixes for 400 alarm-flood questions with `DeepSeek-V4-Pro-0813`, `GLM-5.4`, `Qwen3.8-27B` and `gpt-oss-120b` (`397/400` kept) and ran the `513` blind pairwise judge verdicts with `DeepSeek-V4-Pro-0813` and `GLM-5.4`.",
   },
   {
     name: "Lovable",
@@ -57,7 +57,7 @@ const PLATFORMS = [
   },
   {
     name: "Hugging Face",
-    body: "Public Apache 2.0 weights (`bartdarebel/cai-1-e4b`, `bartdarebel/cai-1-26b-a4b`) and full training dataset (`bartdarebel/cai-1-pid-dataset`).",
+    body: "Public Apache 2.0 weights (`bartdarebel/cai-1-e4b`, `bartdarebel/cai-1-26b-a4b`) and full training dataset (`bartdarebel/cai-1-pid-dataset`). HF Jobs (H200) ran Stage 1.",
   },
 ];
 
@@ -68,9 +68,9 @@ export function Stack() {
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
         <Reveal>
           <CodeCard
-            label="Frozen 3-seed 4-gate evaluation"
-            note="~9 min on 1x H100 · Halo hopper-1.3.0"
-            code="python3 projects/cai1/eval/run_eval.py --backend hf --model bartdarebel/cai-1-e4b --run-name cai1_e4b_repro --seeds 42,43,44 --gates 1,2,3,4 --batch-size 16"
+            label="3-seed 4-gate evaluation"
+            note="1x H100 · Halo hopper-1.3.0 · my 3-seed runs took 12.3 min (released CAI-1-E4B) and 6.2 min (base)"
+            code="python3 projects/cai1/eval/run_eval.py --backend hf --model bartdarebel/cai-1-e4b --run-name cai1_e4b_repro --seeds 42,43,44 --gates 1,2,3,4 --batch-size 8 --out-dir /tmp/cai1_repro"
           />
         </Reveal>
         <Reveal delay={80}>

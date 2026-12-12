@@ -77,9 +77,9 @@ const CHIP =
   "absolute max-w-[calc(100%-1.5rem)] truncate rounded-md border border-hairline bg-card px-2.5 py-1.5 font-mono text-[10.5px] text-ink shadow-sm";
 
 const METRICS = [
-  { value: "0.0% → 61.6%", label: "Symbols found", note: "Gate 1 BBox F1 · OPEN100 · 3 seeds" },
+  { value: "0.0% → 61.1%", label: "Symbols found", note: "Gate 1 BBox F1 · OPEN100 · 3 seeds" },
   { value: "2.6% → 24.1%", label: "Pipe connections", note: "Gate 1B Edge F1 · 9.4x over Stage 1 SFT" },
-  { value: "100%", label: "DEXPI XML valid", note: "ISO 15926 Proteus export" },
+  { value: "100%", label: "DEXPI XML well formed", note: "parses for 100% of Gate 1B crops" },
 ];
 
 export function Xray() {
@@ -124,7 +124,7 @@ export function Xray() {
       <SectionHead
         eyebrow="01 · P&ID X-RAY"
         title="From raster drawing to ISO 15926 XML."
-        body={`Off-the-shelf Gemma 4 E4B returned \`${BASE_OUTPUT}\` on 30 of 30 held-out OPEN100 tiles. After multimodal post-training, CAI-1-E4B locates tagged symbols, traces process connections, and exports valid DEXPI XML. The three sheets below are the original OPEN100 drawings with real saved reads.`}
+        body={`Base Gemma 4 E4B returned \`${BASE_OUTPUT}\` on all 30 OPEN100 drawing tiles in all 3 seeds. After post-training, CAI-1 locates tagged symbols, reads process connections and exports well-formed DEXPI XML. The three sheets below are original OPEN100 drawings with full-sheet reads by CAI-1-26B-A4B. No OPEN100 drawing is in my training data.`}
       />
       <Reveal>
         <div className={cn(SURFACE, "overflow-hidden")}>
@@ -251,7 +251,7 @@ export function Xray() {
             <div className="flex min-w-0 flex-col border-t border-hairline lg:border-l lg:border-t-0">
               <div className="flex items-center justify-between gap-3 border-b border-hairline px-4 py-3">
                 <p className="min-w-0 truncate font-mono text-[11.5px] font-medium text-ink">
-                  DEXPI XML <span className="text-ink-muted">· valid</span>
+                  DEXPI XML <span className="text-ink-muted">· well formed</span>
                 </p>
                 <span data-testid="xray-badge" className="shrink-0 whitespace-nowrap rounded border border-cypress-line bg-cypress-tint px-2 py-0.5 font-mono text-[10px] font-medium text-cypress">
                   {boxes.length} elements

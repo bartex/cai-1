@@ -23,7 +23,7 @@ const MODELS: Model[] = [
     alt: "Rugged DIN-rail edge industrial PC with a push-to-talk microphone in a stainless-steel wall niche",
     metrics: [
       { value: "90.0%", label: "Gate 5 Alarm RCA" },
-      { value: "84.4%", label: "Gate 2" },
+      { value: "86.7%", label: "Gate 2" },
       { value: "100%", label: "Gate 3 DCS" },
       { value: "0 of 36", label: "traps guessed" },
     ],
@@ -51,15 +51,15 @@ const MODELS: Model[] = [
 const NOTES = [
   {
     title: "How it was trained",
-    body: "3 stages in Halo 1.3.0: Stage 1 multimodal LoRA SFT, Stage 2 repaired SFT on 260 synthetic multi-sheet plants (4-model Nebius trajectory diversification, `397/400` kept, `0%` OPEN100/MMMU overlap), and offline divergence-turn GRPO scored by 6 live White Circle safety policies (`1,681` rollouts, `133` real violations penalized).",
+    body: "Three stages in Halo 1.3.0. Stage 1: multimodal LoRA SFT on synthetic P&ID tiles, plant-graph tool episodes and SCADA/DCS tag matching. Stage 1.5: repaired SFT on 260 synthetic multi-sheet plants, with one-sentence context prefixes for 400 alarm-flood questions from 4 Nebius models (`397/400` kept). Stage 2: offline GRPO on 120 disjoint plants; 6 White Circle policies scored `1,116` completions and flagged `133`, and the flags entered the reward. Most of the gain comes from Stage 1.5: GRPO adds `0.74 pp` on E4B Gate 2 as an unmerged adapter, and the merged release solves one more Gate 2 task.",
   },
   {
     title: "Where 26B fell short",
-    body: "On 4-5 turn Gate 5 Alarm Flood RCA, dense `E4B` reached `90.0%` while 128-expert MoE `26B` dropped to `30.0%` (`79.2%` root cause, `20.5%` valve F1). Text-only Stage 2 GRPO on `26B` also traded mild vision recall (`81.7% → 72.4%`).",
+    body: "On Gate 5 alarm-flood RCA, dense `E4B` solves `90.0%` and the 128-expert MoE solves `30.0%`: it finds the root cause (`79.2%`) but misses isolation valves (valve F1 `20.5`). Text-only GRPO cost mini-graph BBox F1: `81.7 → 72.4` on 26B-A4B and `68.8 → 62.2` on E4B.",
   },
   {
     title: "Operational boundary",
-    body: "Both models are read-only engineering assistants. Crowded tags can still merge adjacent numbers (flagged by our Safety Guard for human review), and neither checkpoint should ever be wired directly to live PLC or SIS actuators.",
+    body: "Both models are read-only engineering assistants. Crowded tags can still merge adjacent numbers (the serving code flags these for engineer review), and neither checkpoint should ever be wired directly to live PLC, DCS or SIS actuators.",
   },
 ];
 

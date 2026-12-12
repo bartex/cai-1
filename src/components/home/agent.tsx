@@ -74,7 +74,7 @@ const SCENARIOS: Scenario[] = [
   {
     key: "cross",
     pill: "Cross-sheet trap",
-    id: "g2_subt_40",
+    id: "live trap",
     question: "Is there a direct pipe from PT-14087 on sheet 0 to PIT-211210 on sheet 7?",
     steps: [
       { tool: "find_sheet_by_tag", args: 'tag="PT-14087"', result: "found on sheet 0 · instrumentation" },
@@ -105,7 +105,7 @@ export function Agent() {
       <SectionHead
         eyebrow="02 · PLANT GRAPH REASONING"
         title="One question, one tool at a time."
-        body="Three real held-out OPEN100 questions. Every tool call runs against read-only PlantGraphStore functions; answers must come from tool output, never memory."
+        body="Three plant-graph questions on the OPEN100 drawings. Every tool call runs against read-only PlantGraphStore functions, and the answer has to come from tool output."
       />
       <Reveal>
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
